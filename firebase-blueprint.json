@@ -1,0 +1,317 @@
+{
+  "entities": {
+    "BusinessSettingsDoc": {
+      "title": "BusinessSettingsDoc",
+      "description": "Configurações de precificação, gás de cozinha, categorias e tema do usuário.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID do usuário autenticado."
+        },
+        "businessName": {
+          "type": "string",
+          "description": "Nome da confeitaria."
+        },
+        "hourlyRate": {
+          "type": "number",
+          "description": "Valor da hora de mão de obra em reais."
+        },
+        "gasCostPerMinute": {
+          "type": "number",
+          "description": "Custo calculado do gás por minuto."
+        },
+        "gasCylinderType": {
+          "type": "string",
+          "enum": ["P5", "P8", "P13", "P20", "P45"],
+          "description": "Tipo do botijão de gás."
+        },
+        "gasCylinderPrice": {
+          "type": "number",
+          "description": "Valor pago no botijão."
+        },
+        "gasGramsPer30MinAt180": {
+          "type": "number",
+          "description": "Consumo base em gramas a 180 graus por 30 minutos."
+        },
+        "defaultOvenTempCelsius": {
+          "type": "integer",
+          "description": "Temperatura padrão do forno em graus Celsius."
+        },
+        "defaultOverheadPercent": {
+          "type": "number",
+          "description": "Percentual padrão de custos indiretos."
+        },
+        "defaultProfitMarkupPercent": {
+          "type": "number",
+          "description": "Percentual padrão de markup de lucro."
+        },
+        "defaultCardFeePercent": {
+          "type": "number",
+          "description": "Percentual padrão de taxa de cartão ou delivery."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["SYSTEM", "LIGHT", "DARK"],
+          "description": "Preferência de tema visual."
+        },
+        "productCategories": {
+          "type": "array",
+          "description": "Categorias personalizadas de produtos."
+        },
+        "ingredientCategories": {
+          "type": "array",
+          "description": "Categorias personalizadas de insumos."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização gerado via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "businessName",
+        "hourlyRate",
+        "gasCostPerMinute",
+        "gasCylinderType",
+        "gasCylinderPrice",
+        "gasGramsPer30MinAt180",
+        "defaultOvenTempCelsius",
+        "defaultOverheadPercent",
+        "defaultProfitMarkupPercent",
+        "defaultCardFeePercent",
+        "themeMode",
+        "productCategories",
+        "ingredientCategories",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IngredientDoc": {
+      "title": "IngredientDoc",
+      "description": "Insumo ou embalagem cadastrado pelo usuário.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "packageQuantity": { "type": "number" },
+        "packageUnit": {
+          "type": "string",
+          "enum": ["g", "kg", "ml", "L", "un"]
+        },
+        "packagePrice": { "type": "number" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "category",
+        "packageQuantity",
+        "packageUnit",
+        "packagePrice",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RecipeDoc": {
+      "title": "RecipeDoc",
+      "description": "Produto ou receita base com ficha técnica e margens.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "yieldQuantity": { "type": "number" },
+        "yieldUnit": { "type": "string" },
+        "prepTimeMinutes": { "type": "integer" },
+        "gasMinutes": { "type": "integer" },
+        "ovenTempCelsius": { "type": "integer" },
+        "packagingCost": { "type": "number" },
+        "wastePercent": { "type": "number" },
+        "overheadPercent": { "type": "number" },
+        "profitMarkupPercent": { "type": "number" },
+        "cardFeePercent": { "type": "number" },
+        "notes": { "type": "string" },
+        "photoPath": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "category",
+        "yieldQuantity",
+        "yieldUnit",
+        "prepTimeMinutes",
+        "gasMinutes",
+        "ovenTempCelsius",
+        "packagingCost",
+        "wastePercent",
+        "overheadPercent",
+        "profitMarkupPercent",
+        "cardFeePercent",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RecipeItemDoc": {
+      "title": "RecipeItemDoc",
+      "description": "Linha de ingrediente ou sub-produto utilizada em uma ficha técnica.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recipeId": { "type": "string" },
+        "itemType": {
+          "type": "string",
+          "enum": ["INGREDIENT", "PRODUCT"]
+        },
+        "ingredientId": { "type": "string" },
+        "subRecipeId": { "type": "string" },
+        "quantityUsed": { "type": "number" },
+        "unitUsed": {
+          "type": "string",
+          "enum": ["g", "kg", "ml", "L", "un"]
+        },
+        "gasMinutes": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "recipeId",
+        "itemType",
+        "quantityUsed",
+        "unitUsed",
+        "gasMinutes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuoteDoc": {
+      "title": "QuoteDoc",
+      "description": "Orçamento de encomenda salvo para um cliente.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "eventDateText": { "type": "string" },
+        "deliveryFee": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "customerName",
+        "eventDateText",
+        "deliveryFee",
+        "discountAmount",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuoteItemDoc": {
+      "title": "QuoteItemDoc",
+      "description": "Item de produto dentro de um orçamento.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "quoteId": { "type": "string" },
+        "recipeId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "unitCost": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "quoteId",
+        "itemName",
+        "quantity",
+        "unitCost",
+        "unitPrice",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/BusinessSettingsDoc" },
+      "description": "Configurações do negócio do usuário."
+    },
+    "/users/{userId}/ingredients/{ingredientId}": {
+      "schema": { "$ref": "#/entities/IngredientDoc" },
+      "description": "Catálogo de insumos do usuário."
+    },
+    "/users/{userId}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/RecipeDoc" },
+      "description": "Produtos e fichas técnicas do usuário."
+    },
+    "/users/{userId}/recipe_items/{itemId}": {
+      "schema": { "$ref": "#/entities/RecipeItemDoc" },
+      "description": "Itens de ingredientes e sub-produtos vinculados às fichas técnicas."
+    },
+    "/users/{userId}/quotes/{quoteId}": {
+      "schema": { "$ref": "#/entities/QuoteDoc" },
+      "description": "Orçamentos de clientes do usuário."
+    },
+    "/users/{userId}/quote_items/{itemId}": {
+      "schema": { "$ref": "#/entities/QuoteItemDoc" },
+      "description": "Itens dos orçamentos de clientes."
+    }
+  }
+}

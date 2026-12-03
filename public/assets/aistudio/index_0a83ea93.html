@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Precifica Doce</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#b8456b"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#fbeee3;--card:#fffaf5;--tx:#4a2a1a;--mu:#8c6a58;--ac:#b8456b;--ok:#2f7d4f;--ln:#efd9c8;--in:#fff3ea;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+
+
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 "Avenir Next","Segoe UI",Roboto,Helvetica,Arial,sans-serif;padding:0 14px 90px;max-width:640px;margin:auto}
+h1{font-size:22px;margin:18px 0 2px;letter-spacing:-.01em}
+.sub{color:var(--mu);margin:0 0 14px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:12px;margin:0 0 10px}
+details.card>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center}
+details.card>summary::-webkit-details-marker{display:none}
+.nm{font-weight:650}.cat{color:var(--mu);font-size:12px}
+.tag{text-align:right}.pr{font-size:24px;font-weight:750;color:var(--ac);letter-spacing:-.02em;line-height:1.1}
+.lu{font-size:12px;color:var(--ok);font-weight:600}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+label{display:block;font-size:12px;color:var(--mu)}
+input,select{width:100%;margin-top:2px;padding:9px;border:1px solid var(--ln);border-radius:9px;background:var(--in);color:var(--tx);font:inherit}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+.full{grid-column:1/-1}
+.row{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:6px;margin-top:6px;align-items:end}
+.ir{grid-template-columns:.9fr 1.5fr .7fr .8fr .9fr auto}
+.bd{margin-top:10px;font-size:13px;border-top:1px dashed var(--ln);padding-top:8px}
+.bd div{display:flex;justify-content:space-between;padding:2px 0}.bd b{font-weight:650}
+.warn{color:#c62828;font-size:12px;margin-top:4px}
+button{font:inherit;border:1px solid var(--ln);background:var(--card);color:var(--tx);border-radius:9px;padding:8px 12px;cursor:pointer}
+button.p{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:650}
+button.x{padding:8px 10px;color:var(--mu)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:4px;background:var(--card);border-top:1px solid var(--ln);padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}
+nav button{flex:1;max-width:150px;border:0;background:none;color:var(--mu);padding:8px 2px;font-size:13px}
+nav button.on{color:var(--ac);font-weight:700;background:var(--in)}
+.empty{color:var(--mu);text-align:center;padding:22px 8px}
+.lt{display:flex;gap:10px;align-items:center}
+.th{width:58px;height:58px;border-radius:12px;object-fit:cover;flex:none;background:var(--in);cursor:zoom-in}
+.ph{display:grid;place-items:center;font-size:26px;cursor:default}
+.bn{border-radius:14px;display:grid;place-items:center;margin-bottom:8px;width:100%}
+.bn span{font-size:64px;filter:drop-shadow(0 4px 6px rgba(80,40,20,.25))}
+.cg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.cc{cursor:pointer;margin:0}
+.pic{margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pic img{width:96px;height:96px;object-fit:cover;border-radius:12px;border:1px solid var(--ln)}
+.pic input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+.pic label.bt{position:relative;cursor:pointer}
+#print{display:none}
+#print.show{display:block;position:fixed;inset:0;overflow:auto;background:#fff;color:#000;padding:16px;z-index:20}
+.np{display:flex;gap:8px;margin-bottom:12px}.np button{color:#000;background:#fff;border:1px solid #999}
+.pb{page-break-after:always}
+.sheet{font-family:"Avenir Next","Segoe UI",Roboto,Arial,sans-serif;color:#4a2a1a;max-width:720px;margin:0 auto}
+.hd{background:#fbeee3;border-radius:14px;padding:16px 18px;margin-bottom:12px}
+.cat{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#b8456b;font-weight:700}
+.prod{font-size:24px;font-weight:750;margin:3px 0 2px}
+.meta{font-size:12px;color:#8c6a58}
+.ph{width:100%;max-height:220px;object-fit:cover;border-radius:12px;margin:0 0 6px}
+.sec{margin-top:14px}
+.st{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#8c6a58;font-weight:700;margin:0 0 4px}
+.t{width:100%;border-collapse:collapse;font-size:13px}
+.t th{text-align:left;font-weight:600;color:#8c6a58;font-size:11px;border-bottom:1px solid #efd9c8;padding:6px}
+.t td{padding:7px 6px;border-bottom:1px solid #f6ece4}
+.t tr.z td{background:#fffaf5}
+.t .r{text-align:right;white-space:nowrap}
+.t .mut{color:#8c6a58}
+.t tr.tot td{font-weight:700;background:#fbeee3;border-bottom:none}
+.pr{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;background:#fff3ea;border-radius:12px;padding:12px 16px}
+.pl{font-size:11px;color:#8c6a58;text-transform:uppercase;letter-spacing:.06em}
+.pv{font-size:26px;font-weight:750;color:#b8456b}
+.pv2{font-size:18px;font-weight:650}
+.pd{text-align:right}
+.b{font-weight:700}
+@media print{body>*:not(#print){display:none!important}body{background:#fff!important;color:#000!important;padding:0!important}#print{display:block!important;color:#000;background:#fff}#print h1{font-size:20px;margin:0 0 4px}#print h3{font-size:14px;margin:14px 0 6px}#print table{width:100%;border-collapse:collapse}#print td,#print th{border-bottom:1px solid #ccc;padding:5px 4px;text-align:left;font-size:12px}#print .r{text-align:right}#print.show{position:static;padding:0}.np{display:none!important}.pb{page-break-after:always}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{margin:12mm}}
+.pic label.bt{cursor:pointer;border:1px solid var(--ln);border-radius:9px;padding:8px 12px;color:var(--tx);font-size:15px}
+</style></head><body>
+<h1>Precifica Doce</h1>
+<p class="sub">Cadastre insumos e produtos. O preço sai pronto, com a margem que você escolher.</p>
+<main id="app"></main>
+<nav id="nav"></nav>
+<div id="print"></div>
+<script>
+window.claude=window.claude||{use:async()=>({save:async({filename,data})=>{const b=data instanceof Blob?data:new Blob([data]);const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=filename;document.body.appendChild(a);a.click();a.remove()}})};
+const K="precifica-doce-v1";
+const U={g:["m",1],kg:["m",1000],ml:["v",1],L:["v",1000],un:["u",1]};
+const uid=()=>Math.random().toString(36).slice(2,8);
+const R=n=>isFinite(n)?n.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):"—";
+function seed(){
+ const a=uid(),b=uid(),c=uid(),f=uid(),k1=uid(),k2=uid(),p1=uid();
+ return{cfg:{hora:25,fixos:8,gasmin:0.1,imp:4,taxa:1.99,app:23},
+  cats:[{id:k1,nome:"Bolos",m:60},{id:k2,nome:"Doces de festa",m:50}],
+  ins:[{id:a,nome:"Leite condensado",p:7.5,q:395,u:"g",perda:0},{id:b,nome:"Chocolate em pó 50%",p:32,q:1,u:"kg",perda:3},
+   {id:c,nome:"Manteiga",p:42,q:1,u:"kg",perda:0},{id:f,nome:"Forminha",p:15,q:100,u:"un",perda:2}],
+  embs:[{id:uid(),nome:"Caixa pequena",v:1.2},{id:uid(),nome:"Forminha",v:0.15}],
+prods:[{id:p1,nome:"Brigadeiro gourmet",c:k2,r:40,t:45,emb:0.1,m:"",it:[{i:a,q:790,u:"g"},{i:b,q:120,u:"g"},{i:c,q:30,u:"g"},{i:f,q:40,u:"un"}]}]};
+}
+let S,tab="prods",cur=null;
+try{S=JSON.parse(localStorage.getItem(K))}catch(e){}
+if(!S||!S.cfg)S=seed();S.embs=S.embs||[];
+const save=w=>{try{localStorage.setItem(K,JSON.stringify(S));return true}catch(e){if(w)alert("Sem espaço no navegador para esta foto. Remova fotos antigas ou use uma imagem menor.");return false}};
+function shrink(file,cb){const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const s=Math.min(1,720/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext("2d").drawImage(im,0,0,c.width,c.height);cb(c.toDataURL("image/jpeg",.72))};im.src=r.result};r.readAsDataURL(file)}
+let STK=[];
+function cost(p){
+ if(STK.includes(p.id))return{ins:0,mo:0,fx:0,emb:0,tot:0,warn:true};
+ STK.push(p.id);
+ try{return costIn(p)}finally{STK.pop()}
+}
+function costIn(p){
+ let t=0,e=0,G=0,warn=false;
+ p.it.forEach(x=>{if(x.t!=="e"&&x.t!=="p")G+=(+x.tg||0);if(x.t==="e"){const eb=S.embs.find(q=>q.id===x.i);e+=(x.q||0)*(eb?eb.v:(+x.v||0));return}if(x.t==="p"){const sb=S.prods.find(q=>q.id===x.i);if(!sb)return;t+=(x.q||0)*cost(sb).tot;return}const i=S.ins.find(a=>a.id===x.i);if(!i)return;
+  const a=U[i.u],b=U[x.u];if(a[0]!==b[0]){warn=true;return}
+  t+=(x.q||0)*b[1]*(i.p/((i.q||1)*a[1]))/(1-(i.perda||0)/100)});
+ const n=Math.max(p.r||1,1),c=S.cfg,ins=t/n,mo=c.hora*(p.t||0)/60/n,fx=p.gas==="n"?0:((ins+mo)*c.fixos/100+(G/n)*(c.gasmin||0)),emb=(+p.emb||0)+e/n;
+ return{ins,mo,fx,emb,eLote:e,tot:ins+mo+fx+emb,warn};
+}
+function calc(p,extra,v){
+ const c=cost(p);if(v)c.tot=(c.ins+c.mo+c.fx)*(+v.f||1)+(+v.emb||0);
+ const cat=S.cats.find(x=>x.id===p.c),m=(p.m===""||p.m==null)?(cat?cat.m:0):p.m;
+ const tx=S.cfg.imp+S.cfg.taxa+(extra||0),d=1-(m+tx)/100,pr=d>0?c.tot/d:NaN;
+ return{...c,m,tx,pr,taxas:pr*tx/100,lucro:pr*m/100};
+}
+const num=(l,path,v,st)=>`<label>${l}<input type="number" inputmode="decimal" step="${st||"any"}" data-k="${path}" value="${v??""}"></label>`;
+const txt=(l,path,v,cl)=>`<label class="${cl||""}">${l}<input data-k="${path}" value="${(v||"").replace(/"/g,"&quot;")}"></label>`;
+const opts=(arr,sel,lab)=>arr.map(o=>`<option value="${o.id??o}" ${(o.id??o)===sel?"selected":""}>${lab?lab(o):o}</option>`).join("");
+const unitSel=(path,s)=>`<label>Unid.<select data-k="${path}">${opts(Object.keys(U),s)}</select></label>`;
+function sumHTML(p){const r=calc(p);return`<div class="tag"><div class="pr">${R(r.pr)}</div><div class="lu">lucro ${R(r.lucro)}</div></div>`}
+function bdHTML(p){
+ const r=calc(p),ap=calc(p,S.cfg.app);
+ return`<div><span>Insumos (com perdas)</span><b>${R(r.ins)}</b></div><div><span>Mão de obra</span><b>${R(r.mo)}</b></div>
+ <div><span>Gás, energia e outros</span><b>${R(r.fx)}</b></div><div><span>Embalagem do lote (${Math.max(p.r||1,1)} un.)</span><b>${R(r.eLote)}</b></div><div><span>Embalagem por unidade</span><b>${R(r.emb)}</b></div>
+ <div><span>Custo por unidade</span><b>${R(r.tot)}</b></div><div><span>Impostos e taxas (${r.tx.toFixed(1)}%)</span><b>${R(r.taxas)}</b></div>
+ <div><span>Margem escolhida</span><b>${r.m}%</b></div><div><span>Preço no app de delivery</span><b>${R(ap.pr)}</b></div>${(p.tam||[]).map(v=>`<div><span>${v.n||"Tamanho"}</span><b>${R(calc(p,0,v).pr)}</b></div>`).join("")}
+ ${r.warn?'<div class="warn">Há ingrediente com unidade incompatível (ex.: g com ml). Ele ficou fora do custo.</div>':""}`;
+}
+function prodCard(p){
+ const cat=S.cats.find(x=>x.id===p.c);
+ return`<details class="card" data-id="${p.id}"><summary><div class="lt">${p.foto?`<img class="th" data-zoom="${p.id}" src="${p.foto}" alt="Ampliar foto">`:`<div class="th ph">🍰</div>`}<div><div class="nm">${p.nome||"Sem nome"}</div><div class="cat">${cat?cat.nome:"Sem categoria"} · rende ${p.r||1}</div></div></div><div id="s-${p.id}">${sumHTML(p)}</div></summary>
+ <div class="g">${txt("Nome",`prods.${p.id}.nome`,p.nome,"full")}
+ <label>Categoria<select data-k="prods.${p.id}.c"><option value="">Sem categoria</option>${opts(S.cats,p.c,x=>x.nome)}</select></label>
+ ${num("Rendimento (unidades)",`prods.${p.id}.r`,p.r,"1")}${num("Tempo de mão de obra (min)",`prods.${p.id}.t`,p.t)}
+ <label>Gás e energia<select data-k="prods.${p.id}.gas"><option value="s" ${p.gas!=="n"?"selected":""}>Usar</option><option value="n" ${p.gas==="n"?"selected":""}>Não usar</option></select></label>${num("Embalagem por unidade (R$)",`prods.${p.id}.emb`,p.emb)}${num("Margem só deste produto (%)",`prods.${p.id}.m`,p.m)}</div>
+ <div class="pic">${p.foto?`<img data-zoom="${p.id}" src="${p.foto}" alt="Ampliar foto">`:""}<label class="bt"><input type="file" accept="image/*" data-foto="${p.id}">${p.foto?"Trocar foto":"Escolher da galeria"}</label><label class="bt"><input type="file" accept="image/*" capture="environment" data-foto="${p.id}">Tirar foto</label>${p.foto?`<button class="x" data-delfoto="${p.id}">Remover foto</button>`:""}</div>
+ <div style="margin-top:12px;font-weight:650">Tamanhos (opcional)</div>${(p.tam||[]).map((v,n)=>`<div class="row">${txt("Nome",`prods.${p.id}.tam.${n}.n`,v.n)}${num("× receita",`prods.${p.id}.tam.${n}.f`,v.f)}${num("Embalagem (R$)",`prods.${p.id}.tam.${n}.emb`,v.emb)}<button class="x" data-del="prods.${p.id}.tam.${n}" aria-label="Remover tamanho">✕</button></div>`).join("")}<button style="margin-top:8px" data-addtam="${p.id}">Adicionar tamanho</button>
+ <div style="margin-top:12px;font-weight:650">Ingredientes</div>
+ ${p.it.map((x,n)=>x.t==="e"?"":`<div class="row ir"><label>Tipo<select data-k="prods.${p.id}.it.${n}.t"><option value="i" ${x.t!=="p"?"selected":""}>Insumo</option><option value="p" ${x.t==="p"?"selected":""}>Produto</option></select></label>${x.t==="e"?txt("Embalagem",`prods.${p.id}.it.${n}.n`,x.n,""):`<label>${x.t==="p"?"Produto":"Insumo"}<select data-k="prods.${p.id}.it.${n}.i">${x.t==="p"?opts(S.prods.filter(q=>q.id!==p.id),x.i,y=>y.nome):opts(S.ins,x.i,y=>y.nome)}</select></label>`}${num("Qtd.",`prods.${p.id}.it.${n}.q`,x.q)}${x.t==="e"?num("Valor unit. (R$)",`prods.${p.id}.it.${n}.v`,x.v):x.t==="p"?'<label>Unid.<input value="un" disabled></label>':unitSel(`prods.${p.id}.it.${n}.u`,x.u)}${num("Tempo de preparo (min)",`prods.${p.id}.it.${n}.tg`,x.tg)}<button class="x" data-del="prods.${p.id}.it.${n}" aria-label="Remover ingrediente">✕</button></div>`).join("")}
+ <div style="margin-top:8px;display:flex;gap:8px"><button data-addit="${p.id}">Adicionar ingrediente</button><button data-addprod="${p.id}">Adicionar produto</button><button class="x" data-del="prods.${p.id}">Excluir produto</button></div>
+ 
+ <div style="margin-top:12px;font-weight:650">Embalagens e decoração</div>${p.it.map((x,n)=>x.t!=="e"?"":`<div class="row ir"><label>Embalagem<select data-k="prods.${p.id}.it.${n}.i">${opts(S.embs,x.i,y=>y.nome+" ("+R(y.v)+")")}</select></label>${num("Qtd.",`prods.${p.id}.it.${n}.q`,x.q)}<button class="x" data-del="prods.${p.id}.it.${n}" aria-label="Remover embalagem">✕</button></div>`).join("")}<button style="margin-top:8px" data-addemb="${p.id}">Adicionar embalagem</button>
+ <div class="bd" id="b-${p.id}">${bdHTML(p)}</div><button style="margin-top:10px;width:100%" data-print="${p.id}">Imprimir este produto</button></details>`;
+}
+const GR=["#ffd9c9,#ffb3c6","#ffe7b3,#ffc29b","#e6d6ff,#ffc4e1","#cdeedb,#ffe1a8"];
+const emo=c=>c.emo||(/bolo/i.test(c.nome)?"🎂":/doce|brigadeiro/i.test(c.nome)?"🍬":/torta/i.test(c.nome)?"🥧":/cookie|biscoito/i.test(c.nome)?"🍪":"🍰");
+const banner=(c,i,h)=>`<div class="bn" style="height:${h}px;background:${c.img?`center/cover url('${c.img}')`:`linear-gradient(135deg,${GR[i%4]})`}">${c.img?"":`<span>${emo(c)}</span>`}</div>`;
+function homeHTML(){
+ const orf=S.prods.some(p=>!S.cats.some(c=>c.id===p.c)),L=S.cats.concat(orf?[{id:"_",nome:"Sem categoria",m:"-"}]:[]);
+ const n=c=>S.prods.filter(p=>c.id==="_"?!S.cats.some(k=>k.id===p.c):p.c===c.id).length;
+ return`<div class="cg">${L.map((c,i)=>`<div class="card cc" data-cat="${c.id}">${banner(c,i,120)}<div class="nm">${c.nome}</div><div class="cat">${n(c)} produtos · margem ${c.m}%</div></div>`).join("")}</div><button class="p" data-add="cats">Nova categoria</button><button style="margin-top:8px;width:100%" data-printall>Imprimir todos os produtos</button>`;
+}
+function catPage(){
+ const c=cur==="_"?{id:"_",nome:"Sem categoria"}:S.cats.find(x=>x.id===cur);if(!c){cur=null;return homeHTML()}
+ const i=Math.max(0,S.cats.indexOf(c)),L=S.prods.filter(p=>cur==="_"?!S.cats.some(k=>k.id===p.c):p.c===cur);
+ let h=`<button class="x" data-back>‹ Categorias</button>${banner(c,i,150)}<h2 style="margin:10px 0 8px">${c.nome}</h2>`;
+ if(cur!=="_")h+=`<details class="card"><summary class="nm">Editar categoria</summary><div class="g">${txt("Nome",`cats.${c.id}.nome`,c.nome)}${num("Margem (%)",`cats.${c.id}.m`,c.m)}${txt("Emoji da capa",`cats.${c.id}.emo`,c.emo||emo(c))}</div><div class="pic"><label class="bt"><input type="file" accept="image/*" data-cfoto="${c.id}">Foto da capa</label>${c.img?`<button class="x" data-delcfoto="${c.id}">Remover foto</button>`:""}<button class="x" data-del="cats.${c.id}">Excluir categoria</button></div></details>`;
+ return h+(L.length?L.map(prodCard).join(""):'<div class="empty">Nenhum produto aqui ainda.</div>')+'<button class="p" data-add="prods">Novo produto</button>';
+}
+function lineCost(x){
+ if(x.t==="e"){const eb=S.embs.find(q=>q.id===x.i);return(x.q||0)*(eb?eb.v:(+x.v||0))}
+ if(x.t==="p"){const sb=S.prods.find(q=>q.id===x.i);return sb?(x.q||0)*cost(sb).tot:0}
+ const i=S.ins.find(a=>a.id===x.i),a=i?U[i.u]:null,b=U[x.u];
+ if(!i||!a||!b||a[0]!==b[0])return 0;
+ return(x.q||0)*b[1]*(i.p/((i.q||1)*a[1]))/(1-(i.perda||0)/100);
+}
+function itemName(x){if(x.t==="e"){const eb=S.embs.find(q=>q.id===x.i);return eb?eb.nome:(x.n||"Embalagem")}if(x.t==="p"){const sb=S.prods.find(q=>q.id===x.i);return sb?sb.nome:"?"}const i=S.ins.find(a=>a.id===x.i);return i?i.nome:"?"}
+function itemTipo(x){return x.t==="e"?"Embalagem":x.t==="p"?"Produto":"Insumo"}
+function itemQtd(x){return x.t==="e"||x.t==="p"?(x.q||0)+" un":(x.q||0)+" "+(x.u||"")}
+function printHTML(p){
+ const c=calc(p),ap=calc(p,S.cfg.app),n=Math.max(p.r||1,1),cat=S.cats.find(x=>x.id===p.c);
+ const rows=p.it.map((x,k)=>`<tr class="${k%2?"z":""}"><td>${itemName(x)}</td><td class="mut">${itemTipo(x)}</td><td class="r">${itemQtd(x)}</td><td class="r">${R(lineCost(x))}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">Sem itens</td></tr>';
+ const tams=(p.tam||[]).length?`<div class="sec"><div class="st">Tamanhos</div><table class="t"><tbody>${p.tam.map((v,k)=>`<tr class="${k%2?"z":""}"><td>${v.n}</td><td class="r b">${R(calc(p,0,v).pr)}</td></tr>`).join("")}</tbody></table></div>`:"";
+ return `<div class="sheet"><div class="hd"><div class="cat">${cat?cat.nome:"Sem categoria"}</div><div class="prod">${p.nome}</div><div class="meta">Lote de ${n} unidades · margem ${c.m}%</div></div>${p.foto?`<img class="ph" src="${p.foto}" alt="">`:""}<div class="sec"><div class="st">Ingredientes, produtos e embalagens</div><table class="t"><thead><tr><th>Item</th><th>Tipo</th><th class="r">Quantidade</th><th class="r">Custo do lote</th></tr></thead><tbody>${rows}</tbody></table></div><div class="sec"><div class="st">Custos por unidade</div><table class="t"><tbody><tr><td>Insumos e produtos (com perdas)</td><td class="r">${R(c.ins)}</td></tr><tr class="z"><td>Mão de obra</td><td class="r">${R(c.mo)}</td></tr><tr><td>Gás, energia e outros</td><td class="r">${R(c.fx)}</td></tr><tr class="z"><td>Embalagem do lote (${n} un.)</td><td class="r">${R(c.eLote)}</td></tr><tr class="z"><td>Embalagem por unidade</td><td class="r">${R(c.emb)}</td></tr><tr class="tot"><td>Custo por unidade</td><td class="r">${R(c.tot)}</td></tr><tr><td>Impostos e taxas (${c.tx.toFixed(1)}%)</td><td class="r">${R(c.taxas)}</td></tr></tbody></table></div><div class="pr"><div><div class="pl">Preço sugerido</div><div class="pv">${R(c.pr)}</div></div><div class="pd"><div class="pl">Preço no delivery</div><div class="pv2">${R(ap.pr)}</div></div></div>${tams}</div>`;
+}
+function printHTMLOld(p){
+ const c=calc(p),ap=calc(p,S.cfg.app),n=Math.max(p.r||1,1),cat=S.cats.find(x=>x.id===p.c);
+ const rows=p.it.map(x=>`<tr><td>${itemName(x)}</td><td>${itemTipo(x)}</td><td>${itemQtd(x)}</td><td class="r">${R(lineCost(x))}</td></tr>`).join("")||'<tr><td colspan="4">Sem itens</td></tr>';
+ const tams=(p.tam||[]).length?`<h3>Tamanhos</h3><table><thead><tr><th>Tamanho</th><th class="r">Preço sugerido</th></tr></thead><tbody>${p.tam.map(v=>`<tr><td>${v.n}</td><td class="r">${R(calc(p,0,v).pr)}</td></tr>`).join("")}</tbody></table>`:"";
+ return `<h1>${p.nome}</h1><p>${cat?cat.nome:"Sem categoria"} · custos do lote de ${n} unidades</p>${p.foto?`<img src="${p.foto}" style="width:180px;height:180px;object-fit:cover;border-radius:8px">`:""}
+ <h3>Ingredientes, produtos e embalagens</h3><table><thead><tr><th>Item</th><th>Tipo</th><th>Quantidade</th><th class="r">Custo do lote</th></tr></thead><tbody>${rows}</tbody></table>
+ <h3>Custos por unidade</h3><table><tbody>
+ <tr><td>Insumos e produtos (com perdas)</td><td class="r">${R(c.ins)}</td></tr>
+ <tr><td>Mão de obra</td><td class="r">${R(c.mo)}</td></tr>
+ <tr><td>Gás, energia e outros</td><td class="r">${R(c.fx)}</td></tr>
+ <tr><td>Embalagem e decoração</td><td class="r">${R(c.emb)}</td></tr>
+ <tr><td><b>Custo por unidade</b></td><td class="r"><b>${R(c.tot)}</b></td></tr>
+ <tr><td>Impostos e taxas (${c.tx.toFixed(1)}%)</td><td class="r">${R(c.taxas)}</td></tr>
+ <tr><td>Margem escolhida</td><td class="r">${c.m}%</td></tr>
+ <tr><td><b>Preço sugerido</b></td><td class="r"><b>${R(c.pr)}</b></td></tr>
+ <tr><td>Preço no app de delivery</td><td class="r">${R(ap.pr)}</td></tr>
+ </tbody></table>${tams}`;
+}
+function showSheet(html){const el=document.getElementById("print");el.innerHTML='<div class="np"><button data-printgo>Imprimir / Salvar PDF</button><button data-printclose>Fechar</button></div>'+html;el.classList.add("show");scrollTo(0,0)}
+function imprimir(id){const p=S.prods.find(x=>x.id===id);if(p)showSheet(`<div class="pb">${printHTML(p)}</div>`)}
+function imprimirTudo(){if(S.prods.length)showSheet(S.prods.map(p=>`<div class="pb">${printHTML(p)}</div>`).join(""))}
+function zoom(id){const p=S.prods.find(x=>x.id===id);if(!p||!p.foto)return;const d=document.createElement("div");d.style.cssText="position:fixed;inset:0;background:rgba(50,28,16,.9);display:flex;align-items:center;justify-content:center;z-index:9;padding:16px";d.innerHTML=`<img src="${p.foto}" alt="Foto ampliada" style="max-width:100%;max-height:100%;border-radius:14px">`;d.onclick=()=>d.remove();document.body.appendChild(d)}
+function catHTML(){
+ const L=S.prods.map(p=>{const r=calc(p);return`<div class="card"><div class="lt">${p.foto?`<img class="th" style="width:72px;height:72px" src="${p.foto}" alt="">`:""}<div style="flex:1"><div class="nm">${p.nome}</div>${(p.tam||[]).map(v=>`<div class="cat">${v.n}: ${R(calc(p,0,v).pr)}</div>`).join("")}</div><div class="pr">${R(r.pr)}</div></div></div>`}).join("");
+ return(L||'<div class="empty">Cadastre produtos para montar o catálogo.</div>')+'<button class="p" data-png>Salvar catálogo como imagem</button>';
+}
+async function png(){
+ const d=await claude.use("downloads");if(!d){alert("Salvar arquivo não está disponível aqui.");return}
+ const W=1080,c=document.createElement("canvas");c.width=W;c.height=200+S.prods.length*220;const x=c.getContext("2d");
+ x.fillStyle="#fff";x.fillRect(0,0,W,c.height);x.fillStyle="#b3124f";x.font="bold 56px sans-serif";x.fillText("Catálogo de preços",50,100);
+ for(let i=0;i<S.prods.length;i++){const p=S.prods[i],y=150+i*220;
+  if(p.foto){const m=await new Promise(r=>{const a=new Image();a.onload=()=>r(a);a.src=p.foto}),s=Math.min(m.width,m.height);x.drawImage(m,(m.width-s)/2,(m.height-s)/2,s,s,50,y,190,190)}else{x.fillStyle="#f0e8f2";x.fillRect(50,y,190,190)}
+  x.fillStyle="#2a1f2d";x.font="bold 40px sans-serif";x.fillText(p.nome,270,y+60);
+  x.font="32px sans-serif";(p.tam||[]).slice(0,3).forEach((v,k)=>x.fillText(v.n+": "+R(calc(p,0,v).pr),270,y+110+k*40));
+  x.textAlign="right";x.fillStyle="#b3124f";x.font="bold 48px sans-serif";x.fillText(R(calc(p).pr),W-50,y+60);x.textAlign="left"}
+ c.toBlob(b=>d.save({filename:"catalogo-de-precos.png",data:b}).catch(()=>{}),"image/png");
+}
+async function bk(){const d=await claude.use("downloads");if(!d){alert("Salvar arquivo não está disponível aqui.");return}d.save({filename:"precifica-doce-backup.json",data:JSON.stringify(S)}).catch(()=>{})}
+function view(){
+ if(tab==="catalogo")return catHTML();
+ if(tab==="prods")return cur===null?homeHTML():catPage();
+ if(tab==="embs")return(S.embs.length?S.embs.map(e=>`<div class="card"><div class="g">${txt("Embalagem",`embs.${e.id}.nome`,e.nome,"full")}${num("Valor unitário (R$)",`embs.${e.id}.v`,e.v)}</div><button class="x" data-del="embs.${e.id}">Excluir</button></div>`).join(""):'<div class="empty">Cadastre as embalagens que você usa (caixas, forminhas, fitas).</div>')+'<button class="p" data-add="embs">Nova embalagem</button>';
+ if(tab==="ins")return(S.ins.length?S.ins.map(i=>`<div class="card"><div class="g">${txt("Insumo",`ins.${i.id}.nome`,i.nome,"full")}${num("Preço pago (R$)",`ins.${i.id}.p`,i.p)}${num("Quantidade da embalagem",`ins.${i.id}.q`,i.q)}${unitSel(`ins.${i.id}.u`,i.u)}${num("Perda (%)",`ins.${i.id}.perda`,i.perda)}</div><button class="x" data-del="ins.${i.id}">Excluir</button></div>`).join(""):'<div class="empty">Cadastre os insumos que você compra.</div>')+'<button class="p" data-add="ins">Novo insumo</button>';
+ if(tab==="cats")return S.cats.map(c=>`<div class="card"><div class="g">${txt("Categoria",`cats.${c.id}.nome`,c.nome)}${num("Margem de lucro (%)",`cats.${c.id}.m`,c.m)}</div><button class="x" data-del="cats.${c.id}">Excluir</button></div>`).join("")+'<button class="p" data-add="cats">Nova categoria</button>';
+ const c=S.cfg;return`<div class="card"><div class="g">${num("Valor da sua hora (R$)","cfg.hora",c.hora)}${num("Gás por minuto no fogo (R$)","cfg.gasmin",c.gasmin)}${num("Outros custos fixos (% do custo)","cfg.fixos",c.fixos)}${num("Impostos (% do preço)","cfg.imp",c.imp)}${num("Taxa de pagamento (% do preço)","cfg.taxa",c.taxa)}${num("Taxa extra do app de delivery (%)","cfg.app",c.app)}</div></div>
+ <p class="sub">Preço = custo ÷ (1 − margem − impostos − taxas). Assim o lucro fica na margem que você definiu, mesmo depois de pagar as taxas.</p>
+ <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button data-bk>Salvar backup</button><label class="bt" style="cursor:pointer;border:1px solid var(--ln);border-radius:9px;padding:8px 12px"><input type="file" accept="application/json,.json" data-rest style="display:none">Restaurar backup</label></div><button data-reset>Restaurar dados de exemplo</button>`;
+}
+function draw(){
+ const open=[...document.querySelectorAll("details[open]")].map(d=>d.dataset.id);
+ document.getElementById("app").innerHTML=view();
+ open.forEach(id=>{const d=document.querySelector(`details[data-id="${id}"]`);if(d)d.open=true});
+ document.getElementById("nav").innerHTML=[["prods","Início"],["catalogo","Catálogo"],["ins","Insumos"],["embs","Embalagens"],["cfg","Ajustes"]].map(([k,l])=>`<button data-t="${k}" class="${tab===k?"on":""}">${l}</button>`).join("");
+}
+function ref(path){
+ const p=path.split(".");if(p[0]==="cfg")return[S.cfg,p[1]];
+ let o=S[p[0]].find(x=>x.id===p[1]);if(p[2]==="it"||p[2]==="tam")return[o[p[2]][+p[3]],p[4]];return[o,p[2]];
+}
+function upd(){S.prods.forEach(p=>{const s=document.getElementById("s-"+p.id),b=document.getElementById("b-"+p.id);if(s)s.innerHTML=sumHTML(p);if(b)b.innerHTML=bdHTML(p)});save()}
+document.addEventListener("input",e=>{const k=e.target.dataset.k;if(!k)return;const[o,f]=ref(k);o[f]=e.target.type==="number"?(e.target.value===""?"":+e.target.value):e.target.value;
+ if(e.target.tagName==="SELECT"||f==="nome"){const lab=document.querySelector(`details[open] .nm`);}upd()});
+document.addEventListener("change",e=>{if("rest" in e.target.dataset&&e.target.files[0]){const r=new FileReader();r.onload=()=>{try{const j=JSON.parse(r.result);if(!j.cfg||!Array.isArray(j.prods)||!Array.isArray(j.ins)||!Array.isArray(j.cats))throw 0;if(confirm("Substituir os dados atuais pelo backup?")){S=j;S.embs=S.embs||[];save();draw()}}catch(x){alert("Arquivo de backup inválido.")}};r.readAsText(e.target.files[0])}});
+document.addEventListener("change",e=>{const g=e.target.dataset.cfoto;if(g&&e.target.files[0]){shrink(e.target.files[0],u=>{const c=S.cats.find(x=>x.id===g),o=c.img;c.img=u;if(!save(true)){c.img=o;return}draw()})}});
+document.addEventListener("change",e=>{const f=e.target.dataset.foto;if(f&&e.target.files[0]){shrink(e.target.files[0],u=>{const p=S.prods.find(x=>x.id===f),old=p.foto;p.foto=u;if(!save(true)){p.foto=old;return}draw()})}});
+document.addEventListener("change",e=>{const k=e.target.dataset.k;if(k&&/\.it\.\d+\.t$/.test(k)){const pid=k.split(".")[1],[o]=ref(k);o.i=o.t==="p"?(S.prods.find(q=>q.id!==pid)?.id||""):(S.ins[0]?.id||"");save();draw();return}if(k&&(e.target.tagName==="SELECT"||/nome$/.test(k)))draw()});
+document.addEventListener("click",e=>{
+ const z=e.target.closest("[data-zoom]");if(z){e.preventDefault();zoom(z.dataset.zoom);return}
+ const cc=e.target.closest("[data-cat]");if(cc){cur=cc.dataset.cat;draw();scrollTo(0,0);return}
+ const t=e.target.closest("button");if(!t)return;const D=t.dataset;
+ if("back" in D){cur=null;draw();return}
+ if(D.delcfoto){S.cats.find(x=>x.id===D.delcfoto).img="";save();draw();return}
+ if(D.t){tab=D.t;cur=null;draw();return}
+ if(D.add){const id=uid();({prods:()=>S.prods.push({id,nome:"Novo produto",c:(cur&&cur!=="_"?cur:S.cats[0]?.id)||"",r:1,t:0,emb:0,m:"",it:[]}),embs:()=>S.embs.push({id,nome:"Nova embalagem",v:0}),ins:()=>S.ins.push({id,nome:"Novo insumo",p:0,q:1,u:"g",perda:0}),cats:()=>S.cats.push({id,nome:"Nova categoria",m:50})})[D.add]();save();draw();return}
+ if(D.addprod){const p=S.prods.find(x=>x.id===D.addprod);p.it.push({t:"p",i:(S.prods.find(q=>q.id!==p.id)?.id)||"",q:1});save();draw();return}
+ if(D.addit){const p=S.prods.find(x=>x.id===D.addit);p.it.push({i:S.ins[0]?.id||"",q:0,u:"g"});save();draw();return}
+ if(D.del){const p=D.del.split(".");if(p.length<3&&!t.dataset.arm){t.dataset.arm="1";t.textContent="Toque de novo para excluir";return}if(p[2]==="it"||p[2]==="tam")S.prods.find(x=>x.id===p[1])[p[2]].splice(+p[3],1);else S[p[0]]=S[p[0]].filter(x=>x.id!==p[1]);save();draw();return}
+ if("png" in D){png();return}
+ if(D.print){imprimir(D.print);return}
+ if("printall" in D){imprimirTudo();return}
+ if("printgo" in D){window.print();return}
+ if("printclose" in D){const el=document.getElementById("print");el.classList.remove("show");el.innerHTML="";return}
+ if("bk" in D){bk();return}
+ if(D.addemb){const p=S.prods.find(x=>x.id===D.addemb);p.it.push({t:"e",i:S.embs[0]?.id||"",q:1});save();draw();return}
+ if(D.addtam){const p=S.prods.find(x=>x.id===D.addtam);(p.tam=p.tam||[]).push({n:"2 kg",f:2,emb:0});save();draw();return}
+ if(D.delfoto){S.prods.find(x=>x.id===D.delfoto).foto="";save();draw();return}
+ if("reset" in D){if(!t.dataset.arm){t.dataset.arm="1";t.textContent="Toque de novo para apagar tudo";return}S=seed();save();draw()}
+});
+draw();
+</script><script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(()=>{})}</script></body></html>

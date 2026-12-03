@@ -1,0 +1,149 @@
+package com.example.data.remote
+
+import androidx.annotation.Keep
+import com.example.data.preferences.BusinessSettings
+import com.example.data.preferences.DEFAULT_INGREDIENT_CATEGORIES
+import com.example.data.preferences.DEFAULT_PRODUCT_CATEGORIES
+import com.example.data.preferences.ThemeMode
+import com.example.domain.GasCylinderType
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+@Keep
+@IgnoreExtraProperties
+data class CloudIngredient(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val category: String = "Outros",
+    val packageQuantity: Double = 1.0,
+    val packageUnit: String = "g",
+    val packagePrice: Double = 0.0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudRecipe(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val category: String = "Brigadeiros",
+    val yieldQuantity: Double = 1.0,
+    val yieldUnit: String = "un",
+    val prepTimeMinutes: Int = 0,
+    val gasMinutes: Int = 0,
+    val ovenTempCelsius: Int = 180,
+    val packagingCost: Double = 0.0,
+    val wastePercent: Double = 0.0,
+    val overheadPercent: Double = 15.0,
+    val profitMarkupPercent: Double = 100.0,
+    val cardFeePercent: Double = 4.99,
+    val notes: String = "",
+    val photoPath: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudRecipeItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val recipeId: String = "",
+    val itemType: String = TYPE_INGREDIENT,
+    val ingredientId: String? = null,
+    val subRecipeId: String? = null,
+    val quantityUsed: Double = 0.0,
+    val unitUsed: String = "g",
+    val gasMinutes: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        const val TYPE_INGREDIENT = "INGREDIENT"
+        const val TYPE_PRODUCT = "PRODUCT"
+    }
+}
+
+data class CloudRecipeWithItems(
+    val recipe: CloudRecipe,
+    val items: List<CloudRecipeItem>
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudQuote(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val customerName: String = "",
+    val eventDateText: String = "",
+    val deliveryFee: Double = 0.0,
+    val discountAmount: Double = 0.0,
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudQuoteItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val quoteId: String = "",
+    val recipeId: String? = null,
+    val itemName: String = "",
+    val quantity: Int = 1,
+    val unitCost: Double = 0.0,
+    val unitPrice: Double = 0.0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class CloudQuoteWithItems(
+    val quote: CloudQuote,
+    val items: List<CloudQuoteItem>
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudBusinessSettings(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val businessName: String = "Minha Confeitaria",
+    val hourlyRate: Double = 25.0,
+    val gasCostPerMinute: Double = 0.0564,
+    val gasCylinderType: String = GasCylinderType.P13.code,
+    val gasCylinderPrice: Double = 110.0,
+    val gasGramsPer30MinAt180: Double = 200.0,
+    val defaultOvenTempCelsius: Int = 180,
+    val defaultOverheadPercent: Double = 15.0,
+    val defaultProfitMarkupPercent: Double = 100.0,
+    val defaultCardFeePercent: Double = 4.99,
+    val themeMode: String = ThemeMode.SYSTEM.name,
+    val productCategories: List<String> = DEFAULT_PRODUCT_CATEGORIES,
+    val ingredientCategories: List<String> = DEFAULT_INGREDIENT_CATEGORIES,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toBusinessSettings(localHeroPhotoPath: String?): BusinessSettings =
+        BusinessSettings(
+            businessName = businessName.ifBlank { "Minha Confeitaria" },
+            hourlyRate = hourlyRate,
+            gasCostPerMinute = gasCostPerMinute,
+            gasCylinderType = GasCylinderType.fromCode(gasCylinderType),
+            gasCylinderPrice = gasCylinderPrice,
+            gasGramsPer30MinAt180 = gasGramsPer30MinAt180,
+            defaultOvenTempCelsius = defaultOvenTempCelsius.coerceIn(100, 320),
+            defaultOverheadPercent = defaultOverheadPercent,
+            defaultProfitMarkupPercent = defaultProfitMarkupPercent,
+            defaultCardFeePercent = defaultCardFeePercent,
+            themeMode = ThemeMode.fromName(themeMode),
+            heroPhotoPath = localHeroPhotoPath,
+            productCategories = productCategories.ifEmpty { DEFAULT_PRODUCT_CATEGORIES },
+            ingredientCategories = ingredientCategories.ifEmpty { DEFAULT_INGREDIENT_CATEGORIES }
+        )
+}

@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">PrecificaDoce</string>
+    <string name="nav_home">Início</string>
+    <string name="nav_products">Produtos</string>
+    <string name="nav_ingredients">Insumos</string>
+    <string name="nav_calculator">Calculadora</string>
+    <string name="nav_settings">Ajustes</string>
+    <string name="hero_banner_desc">Ilustração artesanal de confeitaria com brigadeiros e batedor</string>
+    <string name="empty_products_desc">Ilustração de tigela e caderno de produtos de confeitaria</string>
+    <string name="local_storage_notice">Armazenamento local ativo: seus dados ficam salvos neste aparelho.</string>
+    <string name="cloud_sync_notice">Sincronização na nuvem ativa: suas alterações aparecem em tempo real no aplicativo e no computador.</string>
+    <string name="web_app_url" translatable="false">https://precificadoce.web.app</string>
+    <string name="web_app_host" translatable="false">precificadoce.web.app</string>
+</resources>

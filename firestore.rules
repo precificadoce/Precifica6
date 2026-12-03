@@ -1,0 +1,311 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isPosNumber(val) {
+      return (val is int || val is float) && val > 0;
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isValidUnit(unit) {
+      return unit in ['g', 'kg', 'ml', 'L', 'un'];
+    }
+
+    // Entity Validators
+    function isValidBusinessSettings(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100 &&
+             isNonNegNumber(data.hourlyRate) &&
+             isNonNegNumber(data.gasCostPerMinute) &&
+             data.gasCylinderType in ['P5', 'P8', 'P13', 'P20', 'P45'] &&
+             isNonNegNumber(data.gasCylinderPrice) &&
+             isNumberInRange(data.gasGramsPer30MinAt180, 50, 600) &&
+             data.defaultOvenTempCelsius is int && data.defaultOvenTempCelsius >= 100 && data.defaultOvenTempCelsius <= 320 &&
+             isNumberInRange(data.defaultOverheadPercent, 0, 200) &&
+             isNumberInRange(data.defaultProfitMarkupPercent, 0, 500) &&
+             isNumberInRange(data.defaultCardFeePercent, 0, 50) &&
+             data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+             data.productCategories is list && data.productCategories.size() >= 1 && data.productCategories.size() <= 30 &&
+             data.productCategories[0] is string &&
+             data.ingredientCategories is list && data.ingredientCategories.size() >= 1 && data.ingredientCategories.size() <= 30 &&
+             data.ingredientCategories[0] is string &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidIngredient(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             isPosNumber(data.packageQuantity) &&
+             isValidUnit(data.packageUnit) &&
+             isNonNegNumber(data.packagePrice) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRecipe(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             isNumberInRange(data.yieldQuantity, 1, 100000) &&
+             data.yieldUnit is string && data.yieldUnit.size() >= 1 && data.yieldUnit.size() <= 40 &&
+             data.prepTimeMinutes is int && data.prepTimeMinutes >= 0 && data.prepTimeMinutes <= 10000 &&
+             data.gasMinutes is int && data.gasMinutes >= 0 && data.gasMinutes <= 10000 &&
+             data.ovenTempCelsius is int && data.ovenTempCelsius >= 100 && data.ovenTempCelsius <= 320 &&
+             isNonNegNumber(data.packagingCost) &&
+             isNumberInRange(data.wastePercent, 0, 100) &&
+             isNumberInRange(data.overheadPercent, 0, 200) &&
+             isNumberInRange(data.profitMarkupPercent, 0, 500) &&
+             isNumberInRange(data.cardFeePercent, 0, 50) &&
+             data.notes is string && data.notes.size() <= 2000 &&
+             (!('photoPath' in data) || data.photoPath == null || (data.photoPath is string && data.photoPath.size() <= 500)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRecipeItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             isValidId(data.recipeId) &&
+             data.itemType in ['INGREDIENT', 'PRODUCT'] &&
+             (!('ingredientId' in data) || data.ingredientId == null || isValidId(data.ingredientId)) &&
+             (!('subRecipeId' in data) || data.subRecipeId == null || isValidId(data.subRecipeId)) &&
+             ((data.itemType == 'INGREDIENT' && 'ingredientId' in data && data.ingredientId != null) ||
+              (data.itemType == 'PRODUCT' && 'subRecipeId' in data && data.subRecipeId != null)) &&
+             isPosNumber(data.quantityUsed) &&
+             isValidUnit(data.unitUsed) &&
+             data.gasMinutes is int && data.gasMinutes >= 0 && data.gasMinutes <= 1440 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidQuote(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             data.eventDateText is string && data.eventDateText.size() <= 80 &&
+             isNonNegNumber(data.deliveryFee) &&
+             isNonNegNumber(data.discountAmount) &&
+             data.notes is string && data.notes.size() <= 1000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidQuoteItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             isValidId(data.quoteId) &&
+             (!('recipeId' in data) || data.recipeId == null || isValidId(data.recipeId)) &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 120 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 100000 &&
+             isNonNegNumber(data.unitCost) &&
+             isNonNegNumber(data.unitPrice) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // User-Scoped Subcollections
+    match /users/{userId}/settings/{settingId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(settingId);
+      allow create: if isOwner(userId) &&
+                       settingId == 'business' &&
+                       incoming().keys().hasAll([
+                         'userId', 'businessName', 'hourlyRate', 'gasCostPerMinute',
+                         'gasCylinderType', 'gasCylinderPrice', 'gasGramsPer30MinAt180',
+                         'defaultOvenTempCelsius', 'defaultOverheadPercent',
+                         'defaultProfitMarkupPercent', 'defaultCardFeePercent',
+                         'themeMode', 'productCategories', 'ingredientCategories',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'businessName', 'hourlyRate', 'gasCostPerMinute',
+                         'gasCylinderType', 'gasCylinderPrice', 'gasGramsPer30MinAt180',
+                         'defaultOvenTempCelsius', 'defaultOverheadPercent',
+                         'defaultProfitMarkupPercent', 'defaultCardFeePercent',
+                         'themeMode', 'productCategories', 'ingredientCategories',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidBusinessSettings(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       settingId == 'business' &&
+                       isValidBusinessSettings(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'businessName', 'hourlyRate', 'gasCostPerMinute',
+                         'gasCylinderType', 'gasCylinderPrice', 'gasGramsPer30MinAt180',
+                         'defaultOvenTempCelsius', 'defaultOverheadPercent',
+                         'defaultProfitMarkupPercent', 'defaultCardFeePercent',
+                         'themeMode', 'productCategories', 'ingredientCategories', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && settingId == 'business';
+    }
+
+    match /users/{userId}/ingredients/{ingredientId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(ingredientId);
+      allow create: if isOwner(userId) &&
+                       isValidId(ingredientId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'category', 'packageQuantity',
+                         'packageUnit', 'packagePrice', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'category', 'packageQuantity',
+                         'packageUnit', 'packagePrice', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidIngredient(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(ingredientId) &&
+                       isValidIngredient(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'category', 'packageQuantity', 'packageUnit', 'packagePrice', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(ingredientId);
+    }
+
+    match /users/{userId}/recipes/{recipeId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(recipeId);
+      allow create: if isOwner(userId) &&
+                       isValidId(recipeId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'category', 'yieldQuantity', 'yieldUnit',
+                         'prepTimeMinutes', 'gasMinutes', 'ovenTempCelsius', 'packagingCost',
+                         'wastePercent', 'overheadPercent', 'profitMarkupPercent',
+                         'cardFeePercent', 'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'category', 'yieldQuantity', 'yieldUnit',
+                         'prepTimeMinutes', 'gasMinutes', 'ovenTempCelsius', 'packagingCost',
+                         'wastePercent', 'overheadPercent', 'profitMarkupPercent',
+                         'cardFeePercent', 'notes', 'photoPath', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRecipe(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(recipeId) &&
+                       isValidRecipe(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'category', 'yieldQuantity', 'yieldUnit',
+                         'prepTimeMinutes', 'gasMinutes', 'ovenTempCelsius', 'packagingCost',
+                         'wastePercent', 'overheadPercent', 'profitMarkupPercent',
+                         'cardFeePercent', 'notes', 'photoPath', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(recipeId);
+    }
+
+    match /users/{userId}/recipe_items/{itemId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(itemId);
+      allow create: if isOwner(userId) &&
+                       isValidId(itemId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'recipeId', 'itemType', 'quantityUsed',
+                         'unitUsed', 'gasMinutes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'recipeId', 'itemType', 'ingredientId',
+                         'subRecipeId', 'quantityUsed', 'unitUsed', 'gasMinutes',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRecipeItem(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(itemId) &&
+                       isValidRecipeItem(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'recipeId', 'itemType', 'ingredientId', 'subRecipeId',
+                         'quantityUsed', 'unitUsed', 'gasMinutes', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(itemId);
+    }
+
+    match /users/{userId}/quotes/{quoteId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(quoteId);
+      allow create: if isOwner(userId) &&
+                       isValidId(quoteId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'customerName', 'eventDateText', 'deliveryFee',
+                         'discountAmount', 'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'customerName', 'eventDateText', 'deliveryFee',
+                         'discountAmount', 'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidQuote(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(quoteId) &&
+                       isValidQuote(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'customerName', 'eventDateText', 'deliveryFee',
+                         'discountAmount', 'notes', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(quoteId);
+    }
+
+    match /users/{userId}/quote_items/{itemId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(itemId);
+      allow create: if isOwner(userId) &&
+                       isValidId(itemId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'quoteId', 'itemName', 'quantity',
+                         'unitCost', 'unitPrice', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'quoteId', 'recipeId', 'itemName',
+                         'quantity', 'unitCost', 'unitPrice', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidQuoteItem(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(itemId) &&
+                       isValidQuoteItem(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'quoteId', 'recipeId', 'itemName', 'quantity',
+                         'unitCost', 'unitPrice', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(itemId);
+    }
+  }
+}
