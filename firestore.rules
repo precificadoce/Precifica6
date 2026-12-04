@@ -11,12 +11,39 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isEmailVerified() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isBakeryMember(ownerUid) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(ownerUid)/members/$(request.auth.uid));
+    }
+
+    function hasBakeryAccess(ownerUid) {
+      return isOwner(ownerUid) || isBakeryMember(ownerUid);
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailStr(email) {
+      return email is string &&
+             email.size() >= 5 &&
+             email.size() <= 160 &&
+             email == email.lower() &&
+             email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
     }
 
     function incoming() {
@@ -44,6 +71,28 @@ service cloud.firestore {
     }
 
     // Entity Validators
+    function isValidBakeryInvite(data) {
+      return isValidId(data.ownerUid) &&
+             isValidEmailStr(data.ownerEmail) &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+             data.bakeryName is string && data.bakeryName.size() >= 1 && data.bakeryName.size() <= 100 &&
+             isValidEmailStr(data.memberEmail) &&
+             data.memberEmail != data.ownerEmail &&
+             (!('memberUid' in data) || data.memberUid == null || isValidId(data.memberUid)) &&
+             data.status in ['PENDING', 'ACCEPTED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBakeryMember(data, userId, memberId) {
+      return data.ownerUid is string && data.ownerUid == userId &&
+             data.memberUid is string && data.memberUid == memberId &&
+             isValidEmailStr(data.memberEmail) &&
+             isValidId(data.inviteId) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidBusinessSettings(data, userId) {
       return data.userId is string && data.userId == userId &&
              data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100 &&
@@ -134,11 +183,109 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // User-Scoped Subcollections
-    match /users/{userId}/settings/{settingId} {
+    // Top-level Shared Access Invites ("Quem pode acessar")
+    match /bakery_invites/{inviteId} {
+      allow list: if isSignedIn() && (
+        existing().ownerUid == request.auth.uid ||
+        (isEmailVerified() && existing().memberEmail == authEmailLower())
+      );
+
+      allow get: if isSignedIn() &&
+                    isValidId(inviteId) && (
+                      existing().ownerUid == request.auth.uid ||
+                      (isEmailVerified() && existing().memberEmail == authEmailLower())
+                    );
+
+      allow create: if isEmailVerified() &&
+                       isValidId(inviteId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().ownerEmail == authEmailLower() &&
+                       incoming().status == 'PENDING' &&
+                       !('memberUid' in incoming()) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'ownerEmail', 'ownerName', 'bakeryName',
+                         'memberEmail', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'ownerEmail', 'ownerName', 'bakeryName',
+                         'memberEmail', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidBakeryInvite(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       isValidBakeryInvite(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().ownerEmail == existing().ownerEmail &&
+                       incoming().memberEmail == existing().memberEmail &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Owner updates bakery/owner label
+                         (
+                           existing().ownerUid == request.auth.uid &&
+                           incoming().status == existing().status &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'ownerName', 'bakeryName', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Invited user accepts invite atomically with member document
+                         (
+                           isEmailVerified() &&
+                           existing().memberEmail == authEmailLower() &&
+                           existing().status in ['PENDING', 'ACCEPTED'] &&
+                           incoming().status == 'ACCEPTED' &&
+                           incoming().memberUid == request.auth.uid &&
+                           incoming().ownerName == existing().ownerName &&
+                           incoming().bakeryName == existing().bakeryName &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'memberUid', 'status', 'updatedAt'
+                           ]) &&
+                           existsAfter(/databases/$(database)/documents/users/$(existing().ownerUid)/members/$(request.auth.uid))
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(inviteId) && (
+                         existing().ownerUid == request.auth.uid ||
+                         (isEmailVerified() && existing().memberEmail == authEmailLower())
+                       );
+    }
+
+    // Active Members of a Bakery (O(1) lookup for subcollection access + instant revocation)
+    match /users/{userId}/members/{memberId} {
       allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(settingId);
-      allow create: if isOwner(userId) &&
+      allow get: if isValidId(memberId) && (isOwner(userId) || (isSignedIn() && request.auth.uid == memberId));
+
+      allow create: if isEmailVerified() &&
+                       isValidId(userId) &&
+                       isValidId(memberId) &&
+                       request.auth.uid == memberId &&
+                       userId != memberId &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'memberUid', 'memberEmail', 'inviteId', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'memberUid', 'memberEmail', 'inviteId', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidBakeryMember(incoming(), userId, memberId) &&
+                       incoming().memberEmail == authEmailLower() &&
+                       exists(/databases/$(database)/documents/bakery_invites/$(incoming().inviteId)) &&
+                       get(/databases/$(database)/documents/bakery_invites/$(incoming().inviteId)).data.ownerUid == userId &&
+                       get(/databases/$(database)/documents/bakery_invites/$(incoming().inviteId)).data.memberEmail == authEmailLower() &&
+                       get(/databases/$(database)/documents/bakery_invites/$(incoming().inviteId)).data.status in ['PENDING', 'ACCEPTED'] &&
+                       getAfter(/databases/$(database)/documents/bakery_invites/$(incoming().inviteId)).data.status == 'ACCEPTED' &&
+                       getAfter(/databases/$(database)/documents/bakery_invites/$(incoming().inviteId)).data.memberUid == memberId;
+
+      allow update: if false;
+
+      allow delete: if isValidId(memberId) &&
+                       (isOwner(userId) || (isSignedIn() && request.auth.uid == memberId));
+    }
+
+    // User-Scoped & Shared Bakery Subcollections
+    match /users/{userId}/settings/{settingId} {
+      allow list: if hasBakeryAccess(userId);
+      allow get: if hasBakeryAccess(userId) && isValidId(settingId);
+      allow create: if hasBakeryAccess(userId) &&
                        settingId == 'business' &&
                        incoming().keys().hasAll([
                          'userId', 'businessName', 'hourlyRate', 'gasCostPerMinute',
@@ -157,7 +304,7 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        isValidBusinessSettings(incoming(), userId);
-      allow update: if isOwner(userId) &&
+      allow update: if hasBakeryAccess(userId) &&
                        settingId == 'business' &&
                        isValidBusinessSettings(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -173,9 +320,9 @@ service cloud.firestore {
     }
 
     match /users/{userId}/ingredients/{ingredientId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(ingredientId);
-      allow create: if isOwner(userId) &&
+      allow list: if hasBakeryAccess(userId);
+      allow get: if hasBakeryAccess(userId) && isValidId(ingredientId);
+      allow create: if hasBakeryAccess(userId) &&
                        isValidId(ingredientId) &&
                        incoming().keys().hasAll([
                          'userId', 'name', 'category', 'packageQuantity',
@@ -186,7 +333,7 @@ service cloud.firestore {
                          'packageUnit', 'packagePrice', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidIngredient(incoming(), userId);
-      allow update: if isOwner(userId) &&
+      allow update: if hasBakeryAccess(userId) &&
                        isValidId(ingredientId) &&
                        isValidIngredient(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -194,13 +341,13 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'name', 'category', 'packageQuantity', 'packageUnit', 'packagePrice', 'updatedAt'
                        ]);
-      allow delete: if isOwner(userId) && isValidId(ingredientId);
+      allow delete: if hasBakeryAccess(userId) && isValidId(ingredientId);
     }
 
     match /users/{userId}/recipes/{recipeId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(recipeId);
-      allow create: if isOwner(userId) &&
+      allow list: if hasBakeryAccess(userId);
+      allow get: if hasBakeryAccess(userId) && isValidId(recipeId);
+      allow create: if hasBakeryAccess(userId) &&
                        isValidId(recipeId) &&
                        incoming().keys().hasAll([
                          'userId', 'name', 'category', 'yieldQuantity', 'yieldUnit',
@@ -215,7 +362,7 @@ service cloud.firestore {
                          'cardFeePercent', 'notes', 'photoPath', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidRecipe(incoming(), userId);
-      allow update: if isOwner(userId) &&
+      allow update: if hasBakeryAccess(userId) &&
                        isValidId(recipeId) &&
                        isValidRecipe(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -226,13 +373,13 @@ service cloud.firestore {
                          'wastePercent', 'overheadPercent', 'profitMarkupPercent',
                          'cardFeePercent', 'notes', 'photoPath', 'updatedAt'
                        ]);
-      allow delete: if isOwner(userId) && isValidId(recipeId);
+      allow delete: if hasBakeryAccess(userId) && isValidId(recipeId);
     }
 
     match /users/{userId}/recipe_items/{itemId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(itemId);
-      allow create: if isOwner(userId) &&
+      allow list: if hasBakeryAccess(userId);
+      allow get: if hasBakeryAccess(userId) && isValidId(itemId);
+      allow create: if hasBakeryAccess(userId) &&
                        isValidId(itemId) &&
                        incoming().keys().hasAll([
                          'userId', 'recipeId', 'itemType', 'quantityUsed',
@@ -244,7 +391,7 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        isValidRecipeItem(incoming(), userId);
-      allow update: if isOwner(userId) &&
+      allow update: if hasBakeryAccess(userId) &&
                        isValidId(itemId) &&
                        isValidRecipeItem(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -253,13 +400,13 @@ service cloud.firestore {
                          'recipeId', 'itemType', 'ingredientId', 'subRecipeId',
                          'quantityUsed', 'unitUsed', 'gasMinutes', 'updatedAt'
                        ]);
-      allow delete: if isOwner(userId) && isValidId(itemId);
+      allow delete: if hasBakeryAccess(userId) && isValidId(itemId);
     }
 
     match /users/{userId}/quotes/{quoteId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(quoteId);
-      allow create: if isOwner(userId) &&
+      allow list: if hasBakeryAccess(userId);
+      allow get: if hasBakeryAccess(userId) && isValidId(quoteId);
+      allow create: if hasBakeryAccess(userId) &&
                        isValidId(quoteId) &&
                        incoming().keys().hasAll([
                          'userId', 'customerName', 'eventDateText', 'deliveryFee',
@@ -270,7 +417,7 @@ service cloud.firestore {
                          'discountAmount', 'notes', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidQuote(incoming(), userId);
-      allow update: if isOwner(userId) &&
+      allow update: if hasBakeryAccess(userId) &&
                        isValidId(quoteId) &&
                        isValidQuote(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -279,13 +426,13 @@ service cloud.firestore {
                          'customerName', 'eventDateText', 'deliveryFee',
                          'discountAmount', 'notes', 'updatedAt'
                        ]);
-      allow delete: if isOwner(userId) && isValidId(quoteId);
+      allow delete: if hasBakeryAccess(userId) && isValidId(quoteId);
     }
 
     match /users/{userId}/quote_items/{itemId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(itemId);
-      allow create: if isOwner(userId) &&
+      allow list: if hasBakeryAccess(userId);
+      allow get: if hasBakeryAccess(userId) && isValidId(itemId);
+      allow create: if hasBakeryAccess(userId) &&
                        isValidId(itemId) &&
                        incoming().keys().hasAll([
                          'userId', 'quoteId', 'itemName', 'quantity',
@@ -296,7 +443,7 @@ service cloud.firestore {
                          'quantity', 'unitCost', 'unitPrice', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidQuoteItem(incoming(), userId);
-      allow update: if isOwner(userId) &&
+      allow update: if hasBakeryAccess(userId) &&
                        isValidId(itemId) &&
                        isValidQuoteItem(incoming(), userId) &&
                        incoming().userId == existing().userId &&
@@ -305,7 +452,7 @@ service cloud.firestore {
                          'quoteId', 'recipeId', 'itemName', 'quantity',
                          'unitCost', 'unitPrice', 'updatedAt'
                        ]);
-      allow delete: if isOwner(userId) && isValidId(itemId);
+      allow delete: if hasBakeryAccess(userId) && isValidId(itemId);
     }
   }
 }

@@ -9,7 +9,11 @@ const fs = require("node:fs");
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_123";
+const ALICE_EMAIL = "alice@gmail.com";
 const BOB_UID = "bob_456";
+const BOB_EMAIL = "bob@gmail.com";
+const CHARLIE_UID = "charlie_789";
+const CHARLIE_EMAIL = "charlie@gmail.com";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -112,6 +116,19 @@ function validQuoteItemPayload(uid, quoteId, recipeId, created, updated = create
   };
 }
 
+function validInvitePayload(ownerUid, ownerEmail, memberEmail, created, updated = created) {
+  return {
+    ownerUid,
+    ownerEmail,
+    ownerName: "Alice Confeiteira",
+    bakeryName: "Doce Sabor",
+    memberEmail,
+    status: "PENDING",
+    createdAt: created,
+    updatedAt: updated,
+  };
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -136,30 +153,30 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated users cannot read or write any collection", async () => {
+test("Unauthenticated users cannot read or write any collection including bakery_invites", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const now = new Date(Date.now() - 2000);
 
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("recipes").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("ingredients").get());
+  await assertFails(unauthDb.collection("bakery_invites").where("memberEmail", "==", BOB_EMAIL).get());
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_1").set(
       validIngredientPayload(ALICE_UID, now)
     )
   );
   await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).collection("settings").doc("business").set(
-      validSettingsPayload(ALICE_UID, now)
+    unauthDb.collection("bakery_invites").doc("inv_1").set(
+      validInvitePayload(ALICE_UID, ALICE_EMAIL, BOB_EMAIL, now)
     )
   );
 });
 
 test("Authenticated owner can create, list, update, and delete settings, ingredients, recipes, items, and quotes", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
   const created = new Date(Date.now() - 10000);
   const updated = new Date(Date.now() - 1000);
 
-  // Settings
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("business").set(
       validSettingsPayload(ALICE_UID, created)
@@ -175,7 +192,6 @@ test("Authenticated owner can create, list, update, and delete settings, ingredi
     aliceDb.collection("users").doc(ALICE_UID).collection("settings").get()
   );
 
-  // Ingredient
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_1").set(
       validIngredientPayload(ALICE_UID, created)
@@ -191,7 +207,6 @@ test("Authenticated owner can create, list, update, and delete settings, ingredi
     aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").get()
   );
 
-  // Recipe + RecipeItem (with optional photoPath omitted)
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("recipes").doc("rec_1").set(
       validRecipePayload(ALICE_UID, created)
@@ -210,7 +225,6 @@ test("Authenticated owner can create, list, update, and delete settings, ingredi
     )
   );
 
-  // Quote + QuoteItem
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("quotes").doc("q_1").set(
       validQuotePayload(ALICE_UID, created)
@@ -222,7 +236,6 @@ test("Authenticated owner can create, list, update, and delete settings, ingredi
     )
   );
 
-  // Deletes
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("quote_items").doc("qi_1").delete()
   );
@@ -231,7 +244,7 @@ test("Authenticated owner can create, list, update, and delete settings, ingredi
   );
 });
 
-test("Cross-user isolation: Bob cannot read, list, update, or delete Alice's data", async () => {
+test("Cross-user isolation: uninvited Bob and Charlie cannot read, list, update, or delete Alice's data", async () => {
   const created = new Date(Date.now() - 10000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const adminDb = ctx.firestore();
@@ -243,7 +256,7 @@ test("Cross-user isolation: Bob cannot read, list, update, or delete Alice's dat
     );
   });
 
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: BOB_EMAIL, email_verified: true }).firestore();
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("ingredients").get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("recipes").doc("rec_1").get());
   await assertFails(
@@ -255,12 +268,160 @@ test("Cross-user isolation: Bob cannot read, list, update, or delete Alice's dat
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("recipes").doc("rec_1").delete());
 });
 
+test("Quem pode acessar: Alice invites Bob, Bob accepts atomically and collaborates, Charlie is blocked, and Alice can revoke", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: BOB_EMAIL, email_verified: true }).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, { email: CHARLIE_EMAIL, email_verified: true }).firestore();
+  const bobUnverifiedDb = testEnv.authenticatedContext(BOB_UID, { email: BOB_EMAIL, email_verified: false }).firestore();
+
+  const created = new Date(Date.now() - 10000);
+  const updated = new Date(Date.now() - 1000);
+
+  // Alice populates settings + ingredient
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("business").set(
+      validSettingsPayload(ALICE_UID, created)
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_1").set(
+      validIngredientPayload(ALICE_UID, created)
+    )
+  );
+
+  // Alice cannot invite herself
+  await assertFails(
+    aliceDb.collection("bakery_invites").doc("inv_self").set(
+      validInvitePayload(ALICE_UID, ALICE_EMAIL, ALICE_EMAIL, created)
+    )
+  );
+
+  // Alice invites Bob
+  await assertSucceeds(
+    aliceDb.collection("bakery_invites").doc("inv_bob").set(
+      validInvitePayload(ALICE_UID, ALICE_EMAIL, BOB_EMAIL, created)
+    )
+  );
+
+  // Alice can list her outgoing invites; Bob can list his incoming invites; Charlie cannot
+  await assertSucceeds(
+    aliceDb.collection("bakery_invites").where("ownerUid", "==", ALICE_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("bakery_invites").where("memberEmail", "==", BOB_EMAIL).get()
+  );
+  await assertFails(bobDb.collection("bakery_invites").get()); // unfiltered list denied
+  await assertFails(charlieDb.collection("bakery_invites").doc("inv_bob").get());
+  await assertFails(
+    charlieDb.collection("bakery_invites").where("memberEmail", "==", BOB_EMAIL).get()
+  );
+  await assertFails(
+    bobUnverifiedDb.collection("bakery_invites").where("memberEmail", "==", BOB_EMAIL).get()
+  );
+
+  // Charlie cannot forge membership in Alice's bakery
+  await assertFails(
+    charlieDb.collection("users").doc(ALICE_UID).collection("members").doc(CHARLIE_UID).set({
+      ownerUid: ALICE_UID,
+      memberUid: CHARLIE_UID,
+      memberEmail: CHARLIE_EMAIL,
+      inviteId: "inv_bob",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bob cannot create membership doc alone without atomically marking invite ACCEPTED
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("members").doc(BOB_UID).set({
+      ownerUid: ALICE_UID,
+      memberUid: BOB_UID,
+      memberEmail: BOB_EMAIL,
+      inviteId: "inv_bob",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bob accepts invite atomically (batch write member + invite update)
+  const acceptBatch = bobDb.batch();
+  acceptBatch.set(
+    bobDb.collection("users").doc(ALICE_UID).collection("members").doc(BOB_UID),
+    {
+      ownerUid: ALICE_UID,
+      memberUid: BOB_UID,
+      memberEmail: BOB_EMAIL,
+      inviteId: "inv_bob",
+      createdAt: updated,
+      updatedAt: updated,
+    }
+  );
+  acceptBatch.update(bobDb.collection("bakery_invites").doc("inv_bob"), {
+    memberUid: BOB_UID,
+    status: "ACCEPTED",
+    updatedAt: updated,
+  });
+  await assertSucceeds(acceptBatch.commit());
+
+  // Now Bob can read, list, create, and update in Alice's bakery (with userId = ALICE_UID)
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("business").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("ingredients").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_bob").set(
+      validIngredientPayload(ALICE_UID, updated)
+    )
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("recipes").doc("rec_bob").set(
+      validRecipePayload(ALICE_UID, updated)
+    )
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("quotes").doc("q_bob").set(
+      validQuotePayload(ALICE_UID, updated)
+    )
+  );
+
+  // Bob still cannot spoof userId on create or delete Alice's settings document
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_spoof").set(
+      validIngredientPayload(BOB_UID, updated)
+    )
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("business").delete()
+  );
+
+  // Charlie still cannot read Alice's bakery
+  await assertFails(
+    charlieDb.collection("users").doc(ALICE_UID).collection("ingredients").get()
+  );
+
+  // Alice revokes Bob's access -> Bob loses access immediately
+  const revokeBatch = aliceDb.batch();
+  revokeBatch.delete(aliceDb.collection("bakery_invites").doc("inv_bob"));
+  revokeBatch.delete(aliceDb.collection("users").doc(ALICE_UID).collection("members").doc(BOB_UID));
+  await assertSucceeds(revokeBatch.commit());
+
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("ingredients").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_after_revoke").set(
+      validIngredientPayload(ALICE_UID, new Date(Date.now() - 500))
+    )
+  );
+});
+
 test("Schema hardening: rejects ghost fields, id field in payload, immutable createdAt changes, future timestamps, and invalid units", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
   const created = new Date(Date.now() - 10000);
   const future = new Date(Date.now() + 60000);
 
-  // Reject ghost field on create
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_bad1").set({
       ...validIngredientPayload(ALICE_UID, created),
@@ -268,7 +429,6 @@ test("Schema hardening: rejects ghost fields, id field in payload, immutable cre
     })
   );
 
-  // Reject @DocumentId 'id' inside document body
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_bad2").set({
       id: "ing_bad2",
@@ -276,14 +436,12 @@ test("Schema hardening: rejects ghost fields, id field in payload, immutable cre
     })
   );
 
-  // Reject future timestamp
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_bad3").set(
       validIngredientPayload(ALICE_UID, future)
     )
   );
 
-  // Reject invalid unit
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_bad4").set({
       ...validIngredientPayload(ALICE_UID, created),
@@ -291,7 +449,6 @@ test("Schema hardening: rejects ghost fields, id field in payload, immutable cre
     })
   );
 
-  // Create valid recipe then reject createdAt mutation and out-of-range wastePercent
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("recipes").doc("rec_1").set(
       validRecipePayload(ALICE_UID, created)

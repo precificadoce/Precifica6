@@ -200,6 +200,24 @@ class BusinessSettingsRepository(private val context: Context) {
         }
     }
 
+    fun observeActiveBakeryOwnerId(uid: String): Flow<String> {
+        val key = stringPreferencesKey("active_bakery_owner_$uid")
+        return context.dataStore.data.map { prefs ->
+            prefs[key]?.takeIf { it.isNotBlank() } ?: uid
+        }
+    }
+
+    suspend fun setActiveBakeryOwnerId(uid: String, ownerUid: String?) {
+        val key = stringPreferencesKey("active_bakery_owner_$uid")
+        context.dataStore.edit { prefs ->
+            if (ownerUid.isNullOrBlank() || ownerUid == uid) {
+                prefs.remove(key)
+            } else {
+                prefs[key] = ownerUid
+            }
+        }
+    }
+
     private fun encodeCategories(list: List<String>): String {
         val arr = JSONArray()
         list.map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach { arr.put(it) }

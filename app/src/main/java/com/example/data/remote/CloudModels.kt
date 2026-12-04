@@ -147,3 +147,35 @@ data class CloudBusinessSettings(
             ingredientCategories = ingredientCategories.ifEmpty { DEFAULT_INGREDIENT_CATEGORIES }
         )
 }
+
+@Keep
+@IgnoreExtraProperties
+data class CloudBakeryInvite(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val ownerEmail: String = "",
+    val ownerName: String = "",
+    val bakeryName: String = "",
+    val memberEmail: String = "",
+    val memberUid: String? = null,
+    val status: String = STATUS_PENDING,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        const val STATUS_PENDING = "PENDING"
+        const val STATUS_ACCEPTED = "ACCEPTED"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudBakeryMember(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val memberUid: String = "",
+    val memberEmail: String = "",
+    val inviteId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

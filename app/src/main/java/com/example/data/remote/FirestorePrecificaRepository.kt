@@ -38,13 +38,22 @@ class FirestorePrecificaRepository(
 
     private fun userRoot(userId: String) = db.collection("users").document(userId)
 
-    private fun requireUserId(expectedUserId: String): String {
+    private fun requireOwnUserId(expectedUserId: String): String {
         val uid = auth.currentUser?.uid
             ?: throw IllegalStateException("Usuário precisa estar conectado com o Google.")
         check(uid == expectedUserId && expectedUserId.isNotBlank()) {
             "Sessão alterada; operação recusada para evitar mistura de contas."
         }
         return uid
+    }
+
+    private fun requireSignedInBakeryOwner(bakeryOwnerId: String): String {
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("Usuário precisa estar conectado com o Google.")
+        check(bakeryOwnerId.isNotBlank()) {
+            "Identificador da confeitaria inválido."
+        }
+        return bakeryOwnerId
     }
 
     private fun <T> Flow<T>.handleSnapshotErrors(
@@ -57,7 +66,7 @@ class FirestorePrecificaRepository(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+        if (exceptionToLog != null && auth.currentUser != null && userId.isNotBlank()) {
             handleFirestoreError(exceptionToLog, operationType, path)
         }
         throw error
@@ -160,7 +169,7 @@ class FirestorePrecificaRepository(
     suspend fun saveIngredient(userId: String, ingredient: CloudIngredient): Result<String> {
         var docPath = "users/$userId/ingredients"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             val safeName = ingredient.name.trim().take(120).ifBlank { "Insumo" }
             val safeCat = ingredient.category.trim().take(60).ifBlank { "Outros" }
             val safeQty = ingredient.packageQuantity.coerceAtLeast(0.0001)
@@ -208,7 +217,7 @@ class FirestorePrecificaRepository(
     suspend fun countIngredientUsages(userId: String, ingredientId: String): Result<Int> {
         val path = "users/$userId/recipe_items"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             if (ingredientId.isBlank()) return Result.success(0)
             val snap = userRoot(uid).collection("recipe_items")
                 .whereEqualTo("ingredientId", ingredientId)
@@ -226,7 +235,7 @@ class FirestorePrecificaRepository(
     suspend fun deleteIngredient(userId: String, ingredientId: String): Result<Unit> {
         val docPath = "users/$userId/ingredients/$ingredientId"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             require(ingredientId.isNotBlank()) { "ID de insumo inválido." }
             val usages = userRoot(uid).collection("recipe_items")
                 .whereEqualTo("ingredientId", ingredientId)
@@ -252,7 +261,7 @@ class FirestorePrecificaRepository(
     ): Result<String> {
         var docPath = "users/$userId/recipes"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             val col = userRoot(uid).collection("recipes")
             val isNew = recipe.id.isBlank()
             val docRef = if (isNew) col.document() else col.document(recipe.id)
@@ -364,7 +373,7 @@ class FirestorePrecificaRepository(
     suspend fun updateProductPhoto(userId: String, recipeId: String, photoPath: String?): Result<Unit> {
         val docPath = "users/$userId/recipes/$recipeId"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             require(recipeId.isNotBlank()) { "ID de produto inválido." }
             val safePhoto = photoPath?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
             val updates = mapOf<String, Any>(
@@ -389,7 +398,7 @@ class FirestorePrecificaRepository(
     ): Result<Unit> {
         val docPath = "users/$userId/recipes/$recipeId"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             require(recipeId.isNotBlank()) { "ID de produto inválido." }
             userRoot(uid).collection("recipes").document(recipeId).update(
                 mapOf(
@@ -410,7 +419,7 @@ class FirestorePrecificaRepository(
     suspend fun deleteRecipe(userId: String, recipeId: String): Result<Unit> {
         val docPath = "users/$userId/recipes/$recipeId"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             require(recipeId.isNotBlank()) { "ID de produto inválido." }
             val ownItems = userRoot(uid).collection("recipe_items")
                 .whereEqualTo("recipeId", recipeId)
@@ -438,7 +447,7 @@ class FirestorePrecificaRepository(
     suspend fun renameIngredientCategory(userId: String, oldCategory: String, newCategory: String): Result<Unit> {
         val path = "users/$userId/ingredients"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             val safeNew = newCategory.trim().take(60)
             require(safeNew.isNotEmpty()) { "Nome de categoria inválido." }
             val snap = userRoot(uid).collection("ingredients")
@@ -467,7 +476,7 @@ class FirestorePrecificaRepository(
     suspend fun renameProductCategory(userId: String, oldCategory: String, newCategory: String): Result<Unit> {
         val path = "users/$userId/recipes"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             val safeNew = newCategory.trim().take(60)
             require(safeNew.isNotEmpty()) { "Nome de categoria inválido." }
             val snap = userRoot(uid).collection("recipes")
@@ -500,7 +509,7 @@ class FirestorePrecificaRepository(
     ): Result<String> {
         var docPath = "users/$userId/quotes"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             val docRef = userRoot(uid).collection("quotes").document()
             docPath = docRef.path
             val quoteId = docRef.id
@@ -548,7 +557,7 @@ class FirestorePrecificaRepository(
     suspend fun deleteQuote(userId: String, quoteId: String): Result<Unit> {
         val docPath = "users/$userId/quotes/$quoteId"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             require(quoteId.isNotBlank()) { "ID de orçamento inválido." }
             val itemsSnap = userRoot(uid).collection("quote_items")
                 .whereEqualTo("quoteId", quoteId)
@@ -570,7 +579,7 @@ class FirestorePrecificaRepository(
     suspend fun saveSettings(userId: String, settings: BusinessSettings): Result<Unit> {
         val docPath = "users/$userId/settings/business"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             val safePrice = settings.gasCylinderPrice.coerceAtLeast(0.0)
             val safeGrams = settings.gasGramsPer30MinAt180.coerceIn(50.0, 600.0)
             val safeTemp = settings.defaultOvenTempCelsius.coerceIn(100, 320)
@@ -649,7 +658,7 @@ class FirestorePrecificaRepository(
     suspend fun loadStarterConfectioneryCatalog(userId: String): Result<Unit> {
         val path = "users/$userId/ingredients"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireSignedInBakeryOwner(userId)
             val ingCol = userRoot(uid).collection("ingredients")
             if (!ingCol.limit(1).get().await().isEmpty) {
                 return Result.success(Unit)
@@ -785,7 +794,7 @@ class FirestorePrecificaRepository(
     ): Result<Boolean> {
         val path = "users/$userId"
         return try {
-            val uid = requireUserId(userId)
+            val uid = requireOwnUserId(userId)
             if (settingsRepo.hasMigratedToCloud(uid)) {
                 return Result.success(false)
             }
@@ -924,6 +933,189 @@ class FirestorePrecificaRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeOutgoingInvites(ownerUid: String): Flow<List<CloudBakeryInvite>> {
+        val path = "bakery_invites"
+        return db.collection(path)
+            .whereEqualTo("ownerUid", ownerUid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(
+                    CloudBakeryInvite::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }
+            .handleSnapshotErrors(ownerUid, OperationType.LIST, path)
+    }
+
+    fun observeIncomingInvites(memberEmail: String): Flow<List<CloudBakeryInvite>> {
+        val normalized = memberEmail.trim().lowercase()
+        val path = "bakery_invites"
+        if (normalized.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection(path)
+            .whereEqualTo("memberEmail", normalized)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(
+                    CloudBakeryInvite::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }
+            .handleSnapshotErrors(normalized, OperationType.LIST, path)
+    }
+
+    suspend fun grantSharedAccess(
+        ownerUid: String,
+        ownerEmail: String?,
+        ownerName: String?,
+        bakeryName: String,
+        targetEmail: String
+    ): Result<String> {
+        var path = "bakery_invites"
+        return try {
+            val uid = requireOwnUserId(ownerUid)
+            val safeOwnerEmail = (ownerEmail ?: auth.currentUser?.email).orEmpty().trim().lowercase()
+            require(safeOwnerEmail.isNotBlank()) { "Sua conta Google não possui email disponível." }
+            val safeTargetEmail = targetEmail.trim().lowercase()
+            require(
+                safeTargetEmail.length in 5..160 &&
+                    safeTargetEmail.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))
+            ) { "Digite um email do Google válido (ex: pessoa@gmail.com)." }
+            require(safeTargetEmail != safeOwnerEmail) {
+                "Você já é o dono desta confeitaria."
+            }
+
+            val existing = db.collection("bakery_invites")
+                .whereEqualTo("ownerUid", uid)
+                .get()
+                .await()
+            val alreadyInvited = existing.documents.any { doc ->
+                doc.getString("memberEmail")?.trim()?.lowercase() == safeTargetEmail
+            }
+            require(!alreadyInvited) {
+                "Esse email já está na lista de Quem pode acessar."
+            }
+
+            val safeOwnerName = ownerName?.trim()?.take(100)?.ifBlank { null }
+                ?: safeOwnerEmail.substringBefore("@").take(100).ifBlank { "Confeiteiro(a)" }
+            val safeBakeryName = bakeryName.trim().take(100).ifBlank { "Minha Confeitaria" }
+
+            val docRef = db.collection("bakery_invites").document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "ownerUid" to uid,
+                    "ownerEmail" to safeOwnerEmail,
+                    "ownerName" to safeOwnerName,
+                    "bakeryName" to safeBakeryName,
+                    "memberEmail" to safeTargetEmail,
+                    "status" to CloudBakeryInvite.STATUS_PENDING,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeSharedAccess(ownerUid: String, invite: CloudBakeryInvite): Result<Unit> {
+        val path = "bakery_invites/${invite.id}"
+        return try {
+            val uid = requireOwnUserId(ownerUid)
+            require(invite.id.isNotBlank() && invite.ownerUid == uid) {
+                "Convite inválido."
+            }
+            val batch = db.batch()
+            batch.delete(db.collection("bakery_invites").document(invite.id))
+            val memberUid = invite.memberUid?.trim()?.takeIf { it.isNotBlank() }
+            if (memberUid != null) {
+                batch.delete(userRoot(uid).collection("members").document(memberUid))
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acceptSharedInvite(
+        myUid: String,
+        myEmail: String?,
+        invite: CloudBakeryInvite
+    ): Result<Unit> {
+        val path = "users/${invite.ownerUid}/members/$myUid"
+        return try {
+            val uid = requireOwnUserId(myUid)
+            val safeMyEmail = (myEmail ?: auth.currentUser?.email).orEmpty().trim().lowercase()
+            require(safeMyEmail.isNotBlank() && safeMyEmail == invite.memberEmail.trim().lowercase()) {
+                "Este acesso foi liberado para ${invite.memberEmail}."
+            }
+            require(invite.id.isNotBlank() && invite.ownerUid.isNotBlank() && invite.ownerUid != uid) {
+                "Convite inválido."
+            }
+
+            val memberRef = userRoot(invite.ownerUid).collection("members").document(uid)
+            val memberSnap = runCatching { memberRef.get().await() }.getOrNull()
+            if (memberSnap != null && memberSnap.exists() && invite.status == CloudBakeryInvite.STATUS_ACCEPTED) {
+                return Result.success(Unit)
+            }
+
+            val inviteRef = db.collection("bakery_invites").document(invite.id)
+            val batch = db.batch()
+            batch.set(
+                memberRef,
+                mapOf(
+                    "ownerUid" to invite.ownerUid,
+                    "memberUid" to uid,
+                    "memberEmail" to safeMyEmail,
+                    "inviteId" to invite.id,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                inviteRef,
+                mapOf(
+                    "memberUid" to uid,
+                    "status" to CloudBakeryInvite.STATUS_ACCEPTED,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveSharedBakery(myUid: String, invite: CloudBakeryInvite): Result<Unit> {
+        val path = "users/${invite.ownerUid}/members/$myUid"
+        return try {
+            val uid = requireOwnUserId(myUid)
+            require(invite.id.isNotBlank() && invite.ownerUid.isNotBlank()) { "Acesso inválido." }
+            val batch = db.batch()
+            batch.delete(userRoot(invite.ownerUid).collection("members").document(uid))
+            batch.delete(db.collection("bakery_invites").document(invite.id))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

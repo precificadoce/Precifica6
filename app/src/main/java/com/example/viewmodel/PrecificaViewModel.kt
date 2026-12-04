@@ -8,6 +8,7 @@ import com.example.R
 import com.example.data.local.PrecificaDoceDatabase
 import com.example.data.preferences.BusinessSettings
 import com.example.data.preferences.BusinessSettingsRepository
+import com.example.data.remote.CloudBakeryInvite
 import com.example.data.remote.CloudIngredient
 import com.example.data.remote.CloudQuote
 import com.example.data.remote.CloudQuoteItem
@@ -23,13 +24,18 @@ import com.example.domain.PricingCalculator
 import com.example.domain.RecipePricingBreakdown
 import com.example.util.MediaAndPrintHelper
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -58,9 +64,17 @@ data class PrecificaUiState(
     val averageMarginPercent: Double = 0.0,
     val userEmail: String? = null,
     val userName: String? = null,
+    val currentUserId: String = "",
+    val activeBakeryOwnerId: String = "",
+    val isViewingSharedBakery: Boolean = false,
+    val activeSharedInvite: CloudBakeryInvite? = null,
+    val outgoingInvites: List<CloudBakeryInvite> = emptyList(),
+    val incomingInvites: List<CloudBakeryInvite> = emptyList(),
+    val isSharingBusy: Boolean = false,
     val syncError: String? = null
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PrecificaViewModel(
     private val currentUserId: String,
     private val userEmail: String?,
@@ -74,6 +88,17 @@ class PrecificaViewModel(
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
 
     private val _syncError = MutableStateFlow<String?>(null)
+    private val _isSharingBusy = MutableStateFlow(false)
+
+    private val activeOwnerIdState: StateFlow<String> = settingsRepository
+        .observeActiveBakeryOwnerId(currentUserId)
+        .distinctUntilChanged()
+        .onEach { _syncError.value = null }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = currentUserId
+        )
 
     init {
         viewModelScope.launch {
@@ -91,32 +116,80 @@ class PrecificaViewModel(
         }
     }
 
-    private val recipesStream = cloudRepository.observeRecipesWithItems(currentUserId)
+    private fun isPermissionDenied(error: Throwable): Boolean {
+        val fsError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        return fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+    }
+
+    private suspend fun handleSharedStreamFailure(
+        ownerId: String,
+        label: String,
+        error: Throwable
+    ) {
+        if (ownerId != currentUserId && isPermissionDenied(error)) {
+            settingsRepository.setActiveBakeryOwnerId(currentUserId, null)
+            _syncError.value = null
+            _feedbackMessage.value = "Seu acesso à confeitaria compartilhada foi encerrado."
+        } else {
+            _syncError.value = "Erro ao sincronizar $label: ${error.localizedMessage ?: "tente novamente"}"
+        }
+    }
+
+    private val recipesStream = activeOwnerIdState.flatMapLatest { ownerId ->
+        cloudRepository.observeRecipesWithItems(ownerId)
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleSharedStreamFailure(ownerId, "produtos", e)
+                emit(emptyList())
+            }
+    }
+
+    private val ingredientsStream = activeOwnerIdState.flatMapLatest { ownerId ->
+        cloudRepository.observeIngredients(ownerId)
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleSharedStreamFailure(ownerId, "insumos", e)
+                emit(emptyList())
+            }
+    }
+
+    private val quotesStream = activeOwnerIdState.flatMapLatest { ownerId ->
+        cloudRepository.observeQuotesWithItems(ownerId)
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleSharedStreamFailure(ownerId, "orçamentos", e)
+                emit(emptyList())
+            }
+    }
+
+    private val cloudSettingsStream = activeOwnerIdState.flatMapLatest { ownerId ->
+        cloudRepository.observeSettings(ownerId)
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleSharedStreamFailure(ownerId, "ajustes", e)
+                emit(null)
+            }
+    }
+
+    private val outgoingInvitesStream = cloudRepository.observeOutgoingInvites(currentUserId)
         .catch { e ->
             if (e is CancellationException) throw e
-            _syncError.value = "Erro ao sincronizar produtos: ${e.localizedMessage ?: "tente novamente"}"
             emit(emptyList())
         }
 
-    private val ingredientsStream = cloudRepository.observeIngredients(currentUserId)
-        .catch { e ->
-            if (e is CancellationException) throw e
-            _syncError.value = "Erro ao sincronizar insumos: ${e.localizedMessage ?: "tente novamente"}"
-            emit(emptyList())
+    private val incomingInvitesStream = cloudRepository.observeIncomingInvites(userEmail.orEmpty())
+        .onEach { invites ->
+            val currentActive = activeOwnerIdState.value
+            if (currentActive != currentUserId && invites.none { it.ownerUid == currentActive }) {
+                settingsRepository.setActiveBakeryOwnerId(currentUserId, null)
+                _feedbackMessage.value = "O acesso compartilhado foi removido. Voltando para sua confeitaria."
+            }
         }
-
-    private val quotesStream = cloudRepository.observeQuotesWithItems(currentUserId)
         .catch { e ->
             if (e is CancellationException) throw e
-            _syncError.value = "Erro ao sincronizar orçamentos: ${e.localizedMessage ?: "tente novamente"}"
             emit(emptyList())
-        }
-
-    private val cloudSettingsStream = cloudRepository.observeSettings(currentUserId)
-        .catch { e ->
-            if (e is CancellationException) throw e
-            _syncError.value = "Erro ao sincronizar ajustes: ${e.localizedMessage ?: "tente novamente"}"
-            emit(null)
         }
 
     val uiState: StateFlow<PrecificaUiState> = combine(
@@ -125,7 +198,11 @@ class PrecificaViewModel(
         quotesStream,
         cloudSettingsStream,
         settingsRepository.settingsFlow,
-        _syncError
+        activeOwnerIdState,
+        outgoingInvitesStream,
+        incomingInvitesStream,
+        _syncError,
+        _isSharingBusy
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val recipeList = values[0] as List<CloudRecipeWithItems>
@@ -135,9 +212,32 @@ class PrecificaViewModel(
         val quoteList = values[2] as List<CloudQuoteWithItems>
         val cloudSettings = values[3] as com.example.data.remote.CloudBusinessSettings?
         val localSettings = values[4] as BusinessSettings
-        val syncError = values[5] as String?
+        val activeOwnerId = (values[5] as String).ifBlank { currentUserId }
+        @Suppress("UNCHECKED_CAST")
+        val outgoingInvites = values[6] as List<CloudBakeryInvite>
+        @Suppress("UNCHECKED_CAST")
+        val incomingInvites = values[7] as List<CloudBakeryInvite>
+        val syncError = values[8] as String?
+        val isSharingBusy = values[9] as Boolean
 
-        val effectiveSettings = cloudSettings?.toBusinessSettings(localSettings.heroPhotoPath) ?: localSettings
+        val isShared = activeOwnerId != currentUserId
+        val activeSharedInvite = if (isShared) {
+            incomingInvites.firstOrNull { it.ownerUid == activeOwnerId }
+        } else {
+            null
+        }
+
+        val effectiveSettings = cloudSettings?.toBusinessSettings(
+            if (isShared) null else localSettings.heroPhotoPath
+        ) ?: if (isShared) {
+            BusinessSettings(
+                businessName = activeSharedInvite?.bakeryName?.ifBlank { "Confeitaria Compartilhada" }
+                    ?: "Confeitaria Compartilhada"
+            )
+        } else {
+            localSettings
+        }
+
         val ingredientMap = ingredientList.associateBy { it.id }
         val recipeMap = recipeList.associateBy { it.recipe.id }
         val cache = mutableMapOf<String, PricedRecipe>()
@@ -167,6 +267,13 @@ class PrecificaViewModel(
             averageMarginPercent = avgMargin,
             userEmail = userEmail,
             userName = userName,
+            currentUserId = currentUserId,
+            activeBakeryOwnerId = activeOwnerId,
+            isViewingSharedBakery = isShared,
+            activeSharedInvite = activeSharedInvite,
+            outgoingInvites = outgoingInvites,
+            incomingInvites = incomingInvites,
+            isSharingBusy = isSharingBusy,
             syncError = syncError
         )
     }.stateIn(
@@ -175,7 +282,9 @@ class PrecificaViewModel(
         initialValue = PrecificaUiState(
             isLoading = true,
             userEmail = userEmail,
-            userName = userName
+            userName = userName,
+            currentUserId = currentUserId,
+            activeBakeryOwnerId = currentUserId
         )
     )
 
@@ -323,6 +432,8 @@ class PrecificaViewModel(
         _feedbackMessage.value = null
     }
 
+    private fun targetBakeryOwnerId(): String = activeOwnerIdState.value.ifBlank { currentUserId }
+
     fun saveIngredient(
         id: String = "",
         name: String,
@@ -331,12 +442,13 @@ class PrecificaViewModel(
         packageUnit: String,
         packagePrice: Double
     ) {
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
             cloudRepository.saveIngredient(
-                userId = currentUserId,
+                userId = ownerId,
                 ingredient = CloudIngredient(
                     id = id,
-                    userId = currentUserId,
+                    userId = ownerId,
                     name = name.trim(),
                     category = category,
                     packageQuantity = packageQuantity,
@@ -352,11 +464,12 @@ class PrecificaViewModel(
     }
 
     suspend fun countIngredientUsages(ingredientId: String): Int =
-        cloudRepository.countIngredientUsages(currentUserId, ingredientId).getOrDefault(0)
+        cloudRepository.countIngredientUsages(targetBakeryOwnerId(), ingredientId).getOrDefault(0)
 
     fun deleteIngredient(ingredientId: String) {
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            cloudRepository.deleteIngredient(currentUserId, ingredientId)
+            cloudRepository.deleteIngredient(ownerId, ingredientId)
                 .onSuccess { _feedbackMessage.value = "Insumo removido." }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao remover insumo: ${err.localizedMessage ?: "tente novamente"}"
@@ -372,6 +485,7 @@ class PrecificaViewModel(
         gramsPer30MinAt180: Double? = null,
         onSaved: (String) -> Unit = {}
     ) {
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
             if (cylinderType != null && cylinderPrice != null && gramsPer30MinAt180 != null) {
                 val updatedSettings = uiState.value.settings.copy(
@@ -379,14 +493,16 @@ class PrecificaViewModel(
                     gasCylinderPrice = cylinderPrice,
                     gasGramsPer30MinAt180 = gramsPer30MinAt180
                 )
-                settingsRepository.updateGasCylinderConfig(
-                    cylinderType = cylinderType,
-                    cylinderPrice = cylinderPrice,
-                    gramsPer30MinAt180 = gramsPer30MinAt180
-                )
-                cloudRepository.saveSettings(currentUserId, updatedSettings)
+                if (ownerId == currentUserId) {
+                    settingsRepository.updateGasCylinderConfig(
+                        cylinderType = cylinderType,
+                        cylinderPrice = cylinderPrice,
+                        gramsPer30MinAt180 = gramsPer30MinAt180
+                    )
+                }
+                cloudRepository.saveSettings(ownerId, updatedSettings)
             }
-            cloudRepository.saveRecipe(currentUserId, recipe, items)
+            cloudRepository.saveRecipe(ownerId, recipe, items)
                 .onSuccess { savedId ->
                     _feedbackMessage.value = if (recipe.id.isBlank()) "Produto salvo!" else "Produto atualizado!"
                     onSaved(savedId)
@@ -398,11 +514,12 @@ class PrecificaViewModel(
     }
 
     fun updateProductPhoto(recipeId: String, oldPhotoPath: String?, newPhotoPath: String?) {
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
             if (oldPhotoPath != null && oldPhotoPath != newPhotoPath) {
                 MediaAndPrintHelper.deletePhotoFile(oldPhotoPath)
             }
-            cloudRepository.updateProductPhoto(currentUserId, recipeId, newPhotoPath)
+            cloudRepository.updateProductPhoto(ownerId, recipeId, newPhotoPath)
                 .onSuccess {
                     _feedbackMessage.value = if (newPhotoPath == null) "Foto removida." else "Foto atualizada!"
                 }
@@ -413,9 +530,10 @@ class PrecificaViewModel(
     }
 
     fun deleteRecipe(recipeId: String, photoPath: String? = null, onDeleted: () -> Unit = {}) {
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
             MediaAndPrintHelper.deletePhotoFile(photoPath)
-            cloudRepository.deleteRecipe(currentUserId, recipeId)
+            cloudRepository.deleteRecipe(ownerId, recipeId)
                 .onSuccess {
                     _feedbackMessage.value = "Produto excluído."
                     onDeleted()
@@ -434,11 +552,12 @@ class PrecificaViewModel(
         notes: String,
         items: List<CloudQuoteItem>
     ) {
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
             cloudRepository.saveQuote(
-                userId = currentUserId,
+                userId = ownerId,
                 quote = CloudQuote(
-                    userId = currentUserId,
+                    userId = ownerId,
                     customerName = customerName.trim().ifBlank { "Cliente" },
                     eventDateText = eventDateText.trim(),
                     deliveryFee = deliveryFee.coerceAtLeast(0.0),
@@ -455,8 +574,9 @@ class PrecificaViewModel(
     }
 
     fun deleteQuote(quoteId: String) {
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            cloudRepository.deleteQuote(currentUserId, quoteId)
+            cloudRepository.deleteQuote(ownerId, quoteId)
                 .onSuccess { _feedbackMessage.value = "Orçamento removido." }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao remover orçamento: ${err.localizedMessage ?: "tente novamente"}"
@@ -465,9 +585,12 @@ class PrecificaViewModel(
     }
 
     fun updateSettings(settings: BusinessSettings) {
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            settingsRepository.updateSettings(settings)
-            cloudRepository.saveSettings(currentUserId, settings)
+            if (ownerId == currentUserId) {
+                settingsRepository.updateSettings(settings)
+            }
+            cloudRepository.saveSettings(ownerId, settings)
                 .onSuccess { _feedbackMessage.value = "Configurações salvas e sincronizadas!" }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao sincronizar ajustes: ${err.localizedMessage ?: "tente novamente"}"
@@ -492,9 +615,12 @@ class PrecificaViewModel(
         val current = uiState.value.settings.productCategories
         if (current.any { it.equals(clean, ignoreCase = true) }) return
         val updated = uiState.value.settings.copy(productCategories = current + clean)
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            settingsRepository.updateProductCategories(updated.productCategories)
-            cloudRepository.saveSettings(currentUserId, updated)
+            if (ownerId == currentUserId) {
+                settingsRepository.updateProductCategories(updated.productCategories)
+            }
+            cloudRepository.saveSettings(ownerId, updated)
                 .onSuccess { _feedbackMessage.value = "Categoria adicionada!" }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao salvar categoria: ${err.localizedMessage ?: "tente novamente"}"
@@ -509,10 +635,13 @@ class PrecificaViewModel(
         if (current.any { it.equals(clean, ignoreCase = true) && !it.equals(oldName, ignoreCase = true) }) return
         val updatedCats = current.map { if (it == oldName) clean else it }
         val updated = uiState.value.settings.copy(productCategories = updatedCats)
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            settingsRepository.updateProductCategories(updatedCats)
-            cloudRepository.saveSettings(currentUserId, updated)
-            cloudRepository.renameProductCategory(currentUserId, oldName, clean)
+            if (ownerId == currentUserId) {
+                settingsRepository.updateProductCategories(updatedCats)
+            }
+            cloudRepository.saveSettings(ownerId, updated)
+            cloudRepository.renameProductCategory(ownerId, oldName, clean)
                 .onSuccess { _feedbackMessage.value = "Categoria atualizada!" }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao renomear categoria: ${err.localizedMessage ?: "tente novamente"}"
@@ -525,9 +654,12 @@ class PrecificaViewModel(
         if (current.size <= 1) return
         val updatedCats = current.filterNot { it == name }
         val updated = uiState.value.settings.copy(productCategories = updatedCats)
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            settingsRepository.updateProductCategories(updatedCats)
-            cloudRepository.saveSettings(currentUserId, updated)
+            if (ownerId == currentUserId) {
+                settingsRepository.updateProductCategories(updatedCats)
+            }
+            cloudRepository.saveSettings(ownerId, updated)
                 .onSuccess { _feedbackMessage.value = "Categoria removida." }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao remover categoria: ${err.localizedMessage ?: "tente novamente"}"
@@ -541,9 +673,12 @@ class PrecificaViewModel(
         val current = uiState.value.settings.ingredientCategories
         if (current.any { it.equals(clean, ignoreCase = true) }) return
         val updated = uiState.value.settings.copy(ingredientCategories = current + clean)
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            settingsRepository.updateIngredientCategories(updated.ingredientCategories)
-            cloudRepository.saveSettings(currentUserId, updated)
+            if (ownerId == currentUserId) {
+                settingsRepository.updateIngredientCategories(updated.ingredientCategories)
+            }
+            cloudRepository.saveSettings(ownerId, updated)
                 .onSuccess { _feedbackMessage.value = "Categoria adicionada!" }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao salvar categoria: ${err.localizedMessage ?: "tente novamente"}"
@@ -558,10 +693,13 @@ class PrecificaViewModel(
         if (current.any { it.equals(clean, ignoreCase = true) && !it.equals(oldName, ignoreCase = true) }) return
         val updatedCats = current.map { if (it == oldName) clean else it }
         val updated = uiState.value.settings.copy(ingredientCategories = updatedCats)
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            settingsRepository.updateIngredientCategories(updatedCats)
-            cloudRepository.saveSettings(currentUserId, updated)
-            cloudRepository.renameIngredientCategory(currentUserId, oldName, clean)
+            if (ownerId == currentUserId) {
+                settingsRepository.updateIngredientCategories(updatedCats)
+            }
+            cloudRepository.saveSettings(ownerId, updated)
+            cloudRepository.renameIngredientCategory(ownerId, oldName, clean)
                 .onSuccess { _feedbackMessage.value = "Categoria atualizada!" }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao renomear categoria: ${err.localizedMessage ?: "tente novamente"}"
@@ -574,9 +712,12 @@ class PrecificaViewModel(
         if (current.size <= 1) return
         val updatedCats = current.filterNot { it == name }
         val updated = uiState.value.settings.copy(ingredientCategories = updatedCats)
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            settingsRepository.updateIngredientCategories(updatedCats)
-            cloudRepository.saveSettings(currentUserId, updated)
+            if (ownerId == currentUserId) {
+                settingsRepository.updateIngredientCategories(updatedCats)
+            }
+            cloudRepository.saveSettings(ownerId, updated)
                 .onSuccess { _feedbackMessage.value = "Categoria removida." }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao remover categoria: ${err.localizedMessage ?: "tente novamente"}"
@@ -585,12 +726,98 @@ class PrecificaViewModel(
     }
 
     fun loadStarterCatalog() {
+        val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            cloudRepository.loadStarterConfectioneryCatalog(currentUserId)
+            cloudRepository.loadStarterConfectioneryCatalog(ownerId)
                 .onSuccess { _feedbackMessage.value = "Produtos de exemplo adicionados!" }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao carregar exemplos: ${err.localizedMessage ?: "tente novamente"}"
                 }
+        }
+    }
+
+    fun grantSharedAccess(targetEmail: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSharingBusy.value = true
+            try {
+                cloudRepository.grantSharedAccess(
+                    ownerUid = currentUserId,
+                    ownerEmail = userEmail,
+                    ownerName = userName,
+                    bakeryName = uiState.value.settings.businessName,
+                    targetEmail = targetEmail
+                ).onSuccess {
+                    _feedbackMessage.value = "Acesso liberado para ${targetEmail.trim().lowercase()}!"
+                    onSuccess()
+                }.onFailure { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Não foi possível liberar o acesso."
+                }
+            } finally {
+                _isSharingBusy.value = false
+            }
+        }
+    }
+
+    fun revokeSharedAccess(invite: CloudBakeryInvite) {
+        viewModelScope.launch {
+            _isSharingBusy.value = true
+            try {
+                cloudRepository.revokeSharedAccess(currentUserId, invite)
+                    .onSuccess {
+                        _feedbackMessage.value = "Acesso de ${invite.memberEmail} removido."
+                    }.onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Erro ao remover acesso."
+                    }
+            } finally {
+                _isSharingBusy.value = false
+            }
+        }
+    }
+
+    fun acceptAndOpenInvite(invite: CloudBakeryInvite) {
+        viewModelScope.launch {
+            _isSharingBusy.value = true
+            try {
+                cloudRepository.acceptSharedInvite(
+                    myUid = currentUserId,
+                    myEmail = userEmail,
+                    invite = invite
+                ).onSuccess {
+                    settingsRepository.setActiveBakeryOwnerId(currentUserId, invite.ownerUid)
+                    _feedbackMessage.value = "Acessando ${invite.bakeryName}!"
+                }.onFailure { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Não foi possível entrar na confeitaria."
+                }
+            } finally {
+                _isSharingBusy.value = false
+            }
+        }
+    }
+
+    fun switchToOwnBakery() {
+        viewModelScope.launch {
+            settingsRepository.setActiveBakeryOwnerId(currentUserId, null)
+            _syncError.value = null
+            _feedbackMessage.value = "Voltando para sua confeitaria."
+        }
+    }
+
+    fun leaveSharedBakery(invite: CloudBakeryInvite) {
+        viewModelScope.launch {
+            _isSharingBusy.value = true
+            try {
+                cloudRepository.leaveSharedBakery(currentUserId, invite)
+                    .onSuccess {
+                        if (activeOwnerIdState.value == invite.ownerUid) {
+                            settingsRepository.setActiveBakeryOwnerId(currentUserId, null)
+                        }
+                        _feedbackMessage.value = "Você saiu de ${invite.bakeryName}."
+                    }.onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Erro ao sair do acesso compartilhado."
+                    }
+            } finally {
+                _isSharingBusy.value = false
+            }
         }
     }
 

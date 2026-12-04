@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -16,13 +17,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,12 +53,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import com.example.R
 import com.example.data.preferences.BusinessSettings
 import com.example.data.preferences.ThemeMode
+import com.example.data.remote.CloudBakeryInvite
 import com.example.domain.GasCylinderType
 import com.example.domain.PricingCalculator
 import com.example.ui.components.GAS_CONSUMPTION_PRESETS_180
@@ -64,6 +74,17 @@ fun SettingsScreen(
     settings: BusinessSettings,
     userEmail: String? = null,
     userName: String? = null,
+    isViewingSharedBakery: Boolean = false,
+    activeSharedInvite: CloudBakeryInvite? = null,
+    activeBakeryOwnerId: String = "",
+    outgoingInvites: List<CloudBakeryInvite> = emptyList(),
+    incomingInvites: List<CloudBakeryInvite> = emptyList(),
+    isSharingBusy: Boolean = false,
+    onGrantSharedAccess: (String, () -> Unit) -> Unit = { _, _ -> },
+    onRevokeSharedAccess: (CloudBakeryInvite) -> Unit = {},
+    onAcceptSharedInvite: (CloudBakeryInvite) -> Unit = {},
+    onSwitchToOwnBakery: () -> Unit = {},
+    onLeaveSharedBakery: (CloudBakeryInvite) -> Unit = {},
     onSignOut: () -> Unit = {},
     onSaveSettings: (BusinessSettings) -> Unit,
     onAddProductCategory: (String) -> Unit,
@@ -78,6 +99,9 @@ fun SettingsScreen(
     var showProductCategoriesDialog by remember { mutableStateOf(false) }
     var showIngredientCategoriesDialog by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    var inviteEmailText by remember { mutableStateOf("") }
+    var inviteToRevoke by remember { mutableStateOf<CloudBakeryInvite?>(null) }
+    var inviteToLeave by remember { mutableStateOf<CloudBakeryInvite?>(null) }
     val context = LocalContext.current
     val webAppUrl = stringResource(R.string.web_app_url)
     val webAppHost = stringResource(R.string.web_app_host)
@@ -208,6 +232,248 @@ fun SettingsScreen(
                             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Sair da conta Google")
+                        }
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_quem_pode_acessar_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Group,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Quem pode acessar",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        if (isViewingSharedBakery) {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Acessando: ${activeSharedInvite?.bakeryName ?: settings.businessName}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Text(
+                                        text = "Confeitaria compartilhada por ${activeSharedInvite?.ownerName ?: activeSharedInvite?.ownerEmail ?: "outro usuário"}. Tudo o que você editar aqui atualiza para os dois.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Button(
+                                        onClick = onSwitchToOwnBakery,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("quem_pode_acessar_back_own_btn")
+                                    ) {
+                                        Icon(Icons.Default.SwapHoriz, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Voltar para minha confeitaria")
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Autorize outros emails do Google (Gmail) para verem e editarem os mesmos insumos, produtos, orçamentos e ajustes da sua confeitaria.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            OutlinedTextField(
+                                value = inviteEmailText,
+                                onValueChange = { inviteEmailText = it },
+                                label = { Text("Gmail da pessoa") },
+                                placeholder = { Text("exemplo@gmail.com") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quem_pode_acessar_email_input")
+                            )
+
+                            Button(
+                                onClick = {
+                                    onGrantSharedAccess(inviteEmailText) {
+                                        inviteEmailText = ""
+                                    }
+                                },
+                                enabled = !isSharingBusy && inviteEmailText.trim().contains("@"),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("quem_pode_acessar_add_btn")
+                            ) {
+                                Icon(Icons.Default.PersonAdd, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (isSharingBusy) "Salvando..." else "Liberar acesso")
+                            }
+
+                            if (outgoingInvites.isEmpty()) {
+                                Text(
+                                    text = "Nenhuma outra conta autorizada no momento.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                HorizontalDivider()
+                                Text(
+                                    text = "Pessoas com acesso (${outgoingInvites.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                outgoingInvites.forEach { invite ->
+                                    val isAccepted = invite.status == CloudBakeryInvite.STATUS_ACCEPTED
+                                    Surface(
+                                        shape = MaterialTheme.shapes.medium,
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = invite.memberEmail,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (isAccepted) "Ativo • sincronizando" else "Aguardando 1º acesso no app",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isAccepted) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    }
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { inviteToRevoke = invite },
+                                                enabled = !isSharingBusy,
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("quem_pode_acessar_remove_${invite.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DeleteOutline,
+                                                    contentDescription = "Remover acesso de ${invite.memberEmail}",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (incomingInvites.isNotEmpty()) {
+                            HorizontalDivider()
+                            Text(
+                                text = "Confeitarias compartilhadas com você",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            incomingInvites.forEach { invite ->
+                                val isCurrent = activeBakeryOwnerId == invite.ownerUid
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = if (isCurrent) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = invite.bakeryName.ifBlank { "Confeitaria Compartilhada" },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "De ${invite.ownerName} (${invite.ownerEmail})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isCurrent) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = "Em uso",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = { onAcceptSharedInvite(invite) },
+                                                enabled = !isSharingBusy,
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("quem_pode_acessar_enter_${invite.id}")
+                                            ) {
+                                                Text("Acessar")
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { inviteToLeave = invite },
+                                            enabled = !isSharingBusy,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("quem_pode_acessar_leave_${invite.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Sair da confeitaria ${invite.bakeryName}",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -568,6 +834,58 @@ fun SettingsScreen(
             onRenameCategory = onRenameIngredientCategory,
             onDeleteCategory = onDeleteIngredientCategory,
             onDismiss = { showIngredientCategoriesDialog = false }
+        )
+    }
+
+    inviteToRevoke?.let { invite ->
+        AlertDialog(
+            onDismissRequest = { inviteToRevoke = null },
+            title = { Text("Remover acesso?") },
+            text = {
+                Text("${invite.memberEmail} perderá imediatamente o acesso aos dados da sua confeitaria.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRevokeSharedAccess(invite)
+                        inviteToRevoke = null
+                    },
+                    modifier = Modifier.testTag("quem_pode_acessar_revoke_confirm_btn")
+                ) {
+                    Text("Remover", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { inviteToRevoke = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    inviteToLeave?.let { invite ->
+        AlertDialog(
+            onDismissRequest = { inviteToLeave = null },
+            title = { Text("Sair da confeitaria compartilhada?") },
+            text = {
+                Text("Você deixará de acessar ${invite.bakeryName}. Seus próprios dados continuam na sua conta.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onLeaveSharedBakery(invite)
+                        inviteToLeave = null
+                    },
+                    modifier = Modifier.testTag("quem_pode_acessar_leave_confirm_btn")
+                ) {
+                    Text("Sair", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { inviteToLeave = null }) {
+                    Text("Cancelar")
+                }
+            }
         )
     }
 }

@@ -286,7 +286,9 @@ fun PrecificaDoceApp(
                                 onOpenProductDetail = { id -> navController.navigate(NavRoutes.productDetail(id)) },
                                 onOpenSettings = { navController.navigate(NavRoutes.SETTINGS) },
                                 onHeroPhotoChanged = { viewModel.updateHeroPhoto(it) },
-                                onLoadStarterCatalog = { viewModel.loadStarterCatalog() }
+                                onLoadStarterCatalog = { viewModel.loadStarterCatalog() },
+                                onAcceptSharedInvite = { viewModel.acceptAndOpenInvite(it) },
+                                onSwitchToOwnBakery = { viewModel.switchToOwnBakery() }
                             )
                         }
 
@@ -345,6 +347,19 @@ fun PrecificaDoceApp(
                                 settings = uiState.settings,
                                 userEmail = uiState.userEmail,
                                 userName = uiState.userName,
+                                isViewingSharedBakery = uiState.isViewingSharedBakery,
+                                activeSharedInvite = uiState.activeSharedInvite,
+                                activeBakeryOwnerId = uiState.activeBakeryOwnerId,
+                                outgoingInvites = uiState.outgoingInvites,
+                                incomingInvites = uiState.incomingInvites,
+                                isSharingBusy = uiState.isSharingBusy,
+                                onGrantSharedAccess = { email, onDone ->
+                                    viewModel.grantSharedAccess(email, onDone)
+                                },
+                                onRevokeSharedAccess = { viewModel.revokeSharedAccess(it) },
+                                onAcceptSharedInvite = { viewModel.acceptAndOpenInvite(it) },
+                                onSwitchToOwnBakery = { viewModel.switchToOwnBakery() },
+                                onLeaveSharedBakery = { viewModel.leaveSharedBakery(it) },
                                 onSignOut = onSignOut,
                                 onSaveSettings = { viewModel.updateSettings(it) },
                                 onAddProductCategory = { viewModel.addProductCategory(it) },

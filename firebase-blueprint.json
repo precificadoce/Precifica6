@@ -2,12 +2,12 @@
   "entities": {
     "BusinessSettingsDoc": {
       "title": "BusinessSettingsDoc",
-      "description": "Configurações de precificação, gás de cozinha, categorias e tema do usuário.",
+      "description": "Configurações de precificação, gás de cozinha, categorias e tema da confeitaria.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
-          "description": "UID do usuário autenticado."
+          "description": "UID do dono da confeitaria."
         },
         "businessName": {
           "type": "string",
@@ -95,7 +95,7 @@
     },
     "IngredientDoc": {
       "title": "IngredientDoc",
-      "description": "Insumo ou embalagem cadastrado pelo usuário.",
+      "description": "Insumo ou embalagem cadastrado na confeitaria.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -286,20 +286,94 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "BakeryInviteDoc": {
+      "title": "BakeryInviteDoc",
+      "description": "Convite de acesso compartilhado em Quem pode acessar, ligando o dono da confeitaria ao Gmail autorizado.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "bakeryName": { "type": "string" },
+        "memberEmail": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "ACCEPTED"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "ownerEmail",
+        "ownerName",
+        "bakeryName",
+        "memberEmail",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BakeryMemberDoc": {
+      "title": "BakeryMemberDoc",
+      "description": "Registro de vínculo ativo de um usuário autorizado a editar a confeitaria.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "memberEmail": { "type": "string" },
+        "inviteId": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "memberUid",
+        "memberEmail",
+        "inviteId",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/bakery_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/BakeryInviteDoc" },
+      "description": "Convites de compartilhamento da confeitaria (Quem pode acessar)."
+    },
+    "/users/{userId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/BakeryMemberDoc" },
+      "description": "Contas Google com acesso ativo para colaborar na confeitaria."
+    },
     "/users/{userId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/BusinessSettingsDoc" },
-      "description": "Configurações do negócio do usuário."
+      "description": "Configurações do negócio da confeitaria."
     },
     "/users/{userId}/ingredients/{ingredientId}": {
       "schema": { "$ref": "#/entities/IngredientDoc" },
-      "description": "Catálogo de insumos do usuário."
+      "description": "Catálogo de insumos da confeitaria."
     },
     "/users/{userId}/recipes/{recipeId}": {
       "schema": { "$ref": "#/entities/RecipeDoc" },
-      "description": "Produtos e fichas técnicas do usuário."
+      "description": "Produtos e fichas técnicas da confeitaria."
     },
     "/users/{userId}/recipe_items/{itemId}": {
       "schema": { "$ref": "#/entities/RecipeItemDoc" },
@@ -307,7 +381,7 @@
     },
     "/users/{userId}/quotes/{quoteId}": {
       "schema": { "$ref": "#/entities/QuoteDoc" },
-      "description": "Orçamentos de clientes do usuário."
+      "description": "Orçamentos de clientes da confeitaria."
     },
     "/users/{userId}/quote_items/{itemId}": {
       "schema": { "$ref": "#/entities/QuoteItemDoc" },
