@@ -284,8 +284,12 @@ class PrecificaAiService {
             text(
                 """
                 Você escreve mensagens de orçamento para WhatsApp em português do Brasil para confeitarias artesanais.
-                NUNCA inclua custos internos, lucro ou margem na mensagem ao cliente — mostre apenas os produtos, quantidades, taxa de entrega/desconto se houver, valor total ao cliente, data de entrega e uma chamada educada para confirmação.
-                Formate de forma limpa e pronta para copiar e enviar no WhatsApp (pode usar negrito com *asteriscos* e poucos emojis adequados de confeitaria).
+                NUNCA inclua custos internos, lucro ou margem na mensagem ao cliente — mostre apenas os produtos, quantidades, taxa de entrega/desconto se houver, valor total ao cliente, data de entrega e as instruções de confirmação.
+                No final da mensagem, sempre informe que para confirmar o orçamento o cliente precisa realizar o pagamento de entrada de 50% do valor total através do seguinte Pix:
+                Pix: 45836117000148
+                Alexsandro dos Santos Silva
+                NuBank
+                Formate de forma limpa, simpática e pronta para copiar e enviar no WhatsApp (pode usar negrito simples do WhatsApp com *um asterisco*, nunca use asteriscos duplos **, e use poucos emojis adequados).
                 """.trimIndent()
             )
         }
@@ -584,6 +588,8 @@ class PrecificaAiService {
         onPartial: (String) -> Unit
     ): String {
         val q = pricedQuote.quote
+        val depositAmount = pricedQuote.totalPrice * 0.5
+        val depositFormatted = PricingCalculator.formatBrl(depositAmount)
         val prompt = buildString {
             appendLine("Escreva uma mensagem de orçamento pronta para enviar no WhatsApp.")
             appendLine("Tom desejado: $tone.")
@@ -605,9 +611,14 @@ class PrecificaAiService {
                 appendLine("Desconto especial: -${PricingCalculator.formatBrl(q.discountAmount)}")
             }
             appendLine("Valor total para o cliente: ${PricingCalculator.formatBrl(pricedQuote.totalPrice)}")
+            appendLine("Entrada de 50% para confirmação do pedido: $depositFormatted")
             if (q.notes.isNotBlank()) {
                 appendLine("Observações: ${q.notes}")
             }
+            appendLine("Encerre a mensagem obrigatoriamente informando que, para confirmar o orçamento, é necessário dar uma entrada de 50% ($depositFormatted) pelo número abaixo:")
+            appendLine("Pix: 45836117000148")
+            appendLine("Alexsandro dos Santos Silva")
+            appendLine("NuBank")
         }
 
         val fullText = runWithFallback(primaryQuoteModel, fallbackQuoteModel) { model ->
@@ -625,7 +636,20 @@ class PrecificaAiService {
         if (fullText.isBlank()) {
             error("A IA não gerou texto para o orçamento.")
         }
-        return fullText
+        val normalized = fullText.replace("**", "*").trim()
+        return if (normalized.contains("45836117000148")) {
+            normalized
+        } else {
+            buildString {
+                append(normalized)
+                appendLine()
+                appendLine()
+                appendLine("Para confirmar o orçamento, é necessária uma entrada de 50% ($depositFormatted) através do Pix:")
+                appendLine("Pix: 45836117000148")
+                appendLine("Alexsandro dos Santos Silva")
+                append("NuBank")
+            }
+        }
     }
 
     private fun buildBusinessContextPrompt(
