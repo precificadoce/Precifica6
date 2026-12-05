@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,9 +41,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.viewmodel.AdvisorUiState
@@ -271,6 +278,10 @@ fun PricingAdvisorDialog(
     }
 }
 
+private val NUMBERED_ITEM_REGEX = Regex("^(\\d+\\.)\\s+(.*)$")
+private val DIVIDER_LINE_REGEX = Regex("^[-*_]{3,}$")
+private val HEADING_PREFIX_REGEX = Regex("^#{1,6}\\s*(.+)$")
+
 @Composable
 private fun AdvisorBubble(
     isUser: Boolean,
@@ -280,30 +291,228 @@ private fun AdvisorBubble(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
     ) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (isUser) 16.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 16.dp
-            ),
-            color = if (isUser) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            modifier = Modifier.fillMaxWidth(if (isUser) 0.85f else 0.94f)
-        ) {
+        if (isUser) {
+            Surface(
+                shape = RoundedCornerShape(
+                    topStart = 18.dp,
+                    topEnd = 18.dp,
+                    bottomStart = 18.dp,
+                    bottomEnd = 4.dp
+                ),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth(0.86f)
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(
+                    topStart = 18.dp,
+                    topEnd = 18.dp,
+                    bottomStart = 4.dp,
+                    bottomEnd = 18.dp
+                ),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                ),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth(0.96f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Consultor IA",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    FormattedAdvisorContent(
+                        rawText = text,
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        accentColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormattedAdvisorContent(
+    rawText: String,
+    textColor: Color,
+    accentColor: Color
+) {
+    val lines = remember(rawText) { rawText.lines() }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        var previousWasBlank = false
+        lines.forEach { rawLine ->
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) {
+                if (!previousWasBlank) {
+                    Spacer(Modifier.height(4.dp))
+                    previousWasBlank = true
+                }
+                return@forEach
+            }
+            previousWasBlank = false
+
+            if (DIVIDER_LINE_REGEX.matches(trimmed)) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = accentColor.copy(alpha = 0.22f)
+                )
+                return@forEach
+            }
+
+            val headingMatch = HEADING_PREFIX_REGEX.matchEntire(trimmed)
+            if (headingMatch != null) {
+                Text(
+                    text = parseInlineMarkdown(headingMatch.groupValues[1].trim()),
+                    style = MaterialTheme.typography.titleSmall.copy(lineHeight = 20.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                return@forEach
+            }
+
+            val isStandaloneBoldHeading = trimmed.startsWith("**") &&
+                trimmed.endsWith("**") &&
+                trimmed.length > 4 &&
+                trimmed.indexOf("**", startIndex = 2) == trimmed.length - 2
+            if (isStandaloneBoldHeading) {
+                val inner = trimmed.substring(2, trimmed.length - 2).trim()
+                Text(
+                    text = parseInlineMarkdown(inner),
+                    style = MaterialTheme.typography.titleSmall.copy(lineHeight = 20.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                return@forEach
+            }
+
+            if (trimmed.startsWith("* ") || trimmed.startsWith("- ") || trimmed.startsWith("• ")) {
+                val body = trimmed.drop(2).trimStart()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    )
+                    Text(
+                        text = parseInlineMarkdown(body),
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                        color = textColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                return@forEach
+            }
+
+            val numberedMatch = NUMBERED_ITEM_REGEX.matchEntire(trimmed)
+            if (numberedMatch != null) {
+                val number = numberedMatch.groupValues[1]
+                val body = numberedMatch.groupValues[2].trimStart()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = number,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    )
+                    Text(
+                        text = parseInlineMarkdown(body),
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                        color = textColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                return@forEach
+            }
+
             Text(
-                text = text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isUser) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                text = parseInlineMarkdown(trimmed),
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                color = textColor
             )
+        }
+    }
+}
+
+private fun parseInlineMarkdown(input: String): AnnotatedString {
+    val clean = input.replace("`", "")
+    return buildAnnotatedString {
+        var i = 0
+        val n = clean.length
+        while (i < n) {
+            if (i + 1 < n && clean[i] == '*' && clean[i + 1] == '*') {
+                val closeIdx = clean.indexOf("**", startIndex = i + 2)
+                if (closeIdx != -1) {
+                    val inner = clean.substring(i + 2, closeIdx).replace("*", "")
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        append(inner)
+                    }
+                    i = closeIdx + 2
+                    continue
+                } else {
+                    // Partial/unclosed bold marker during streaming — omit raw "**"
+                    i += 2
+                    continue
+                }
+            }
+            if (clean[i] == '*' && i + 1 < n && !clean[i + 1].isWhitespace()) {
+                val closeIdx = clean.indexOf('*', startIndex = i + 1)
+                if (closeIdx != -1 && closeIdx > i + 1 && !clean[closeIdx - 1].isWhitespace()) {
+                    val inner = clean.substring(i + 1, closeIdx)
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                        append(inner)
+                    }
+                    i = closeIdx + 1
+                    continue
+                }
+            }
+            if (clean[i] == '*') {
+                // Skip stray formatting asterisks
+                i += 1
+                continue
+            }
+            append(clean[i])
+            i += 1
         }
     }
 }
