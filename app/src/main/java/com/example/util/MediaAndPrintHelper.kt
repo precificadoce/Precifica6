@@ -14,7 +14,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.example.domain.GasUsageMode
 import com.example.domain.PricingCalculator
+import com.example.domain.RecipeSection
+import com.example.viewmodel.PricedQuote
 import com.example.viewmodel.PricedRecipe
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -116,23 +119,49 @@ object MediaAndPrintHelper {
             }.getOrNull()
         }
 
-        val itemRows = priced.lines.joinToString("") { line ->
-            val tipo = if (line.isProduct) "Produto" else "Insumo"
-            val qtdText = if (line.isProduct) {
-                "${PricingCalculator.formatQuantity(line.quantityUsed)} un"
-            } else {
-                "${PricingCalculator.formatQuantity(line.quantityUsed)} ${line.unitUsed.symbol}"
-            }
-            """
-            <tr>
-              <td>${escapeHtml(line.name)}</td>
-              <td class="mut">$tipo</td>
-              <td class="r">$qtdText</td>
-              <td class="r">${escapeHtml(PricingCalculator.formatBrl(line.lineCost))}</td>
-            </tr>
-            """.trimIndent()
-        }.ifBlank {
+        val sectionsToPrint = RecipeSection.entries.mapNotNull { sec ->
+            val secLines = priced.lines.filter { it.section == sec }
+            if (secLines.isEmpty()) null else sec to secLines
+        }
+
+        val itemRows = if (sectionsToPrint.isEmpty()) {
             """<tr><td colspan="4" class="mut">Nenhum item cadastrado nesta ficha.</td></tr>"""
+        } else {
+            val showSectionHeaders = sectionsToPrint.size > 1 || sectionsToPrint.first().first != RecipeSection.GERAL
+            sectionsToPrint.joinToString("") { (sec, secLines) ->
+                val mult = when (sec) {
+                    RecipeSection.MASSA -> b.massaMultiplier
+                    RecipeSection.RECHEIO -> b.recheioMultiplier
+                    RecipeSection.COBERTURA -> b.coberturaMultiplier
+                    RecipeSection.GERAL -> 1.0
+                }
+                val multLabel = if (mult != 1.0) " · ${PricingCalculator.formatQuantity(mult)}x" else ""
+                val headerRow = if (showSectionHeaders) {
+                    """<tr class="sec-row"><td colspan="4">${escapeHtml(sec.label)}$multLabel</td></tr>"""
+                } else ""
+                val linesHtml = secLines.joinToString("") { line ->
+                    val tipo = if (line.isProduct) "Produto" else "Insumo"
+                    val qtdText = if (line.isProduct) {
+                        "${PricingCalculator.formatQuantity(line.quantityUsed)} un"
+                    } else {
+                        "${PricingCalculator.formatQuantity(line.quantityUsed)} ${line.unitUsed.symbol}"
+                    }
+                    val costDisplay = if (line.sectionMultiplier != 1.0) {
+                        "${PricingCalculator.formatBrl(line.effectiveLineCost)} (${PricingCalculator.formatQuantity(line.sectionMultiplier)}x)"
+                    } else {
+                        PricingCalculator.formatBrl(line.lineCost)
+                    }
+                    """
+                    <tr>
+                      <td>${escapeHtml(line.name)}</td>
+                      <td class="mut">$tipo</td>
+                      <td class="r">$qtdText</td>
+                      <td class="r">${escapeHtml(costDisplay)}</td>
+                    </tr>
+                    """.trimIndent()
+                }
+                headerRow + linesHtml
+            }
         }
 
         val photoColHtml = if (photoBase64 != null) {
@@ -158,6 +187,25 @@ object MediaAndPrintHelper {
             """<tr><td>Perda / Desperdício (${PricingCalculator.formatPercent(b.wastePercent)})</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.wasteCost))}</td></tr>"""
         } else ""
 
+        val gasHeaderMeta = when (b.gasUsageMode) {
+            GasUsageMode.OVEN_ONLY -> "<strong>Gás (Forno):</strong> ${b.ovenGasMinutes} min (${b.ovenTempCelsius}°C, ~${PricingCalculator.formatQuantity(b.ovenGasGrams)}g)"
+            GasUsageMode.STOVE_ONLY -> "<strong>Gás (Fogão):</strong> ${b.stoveGasMinutes} min (~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)"
+            GasUsageMode.BOTH -> "<strong>Gás:</strong> Forno ${b.ovenGasMinutes}m (${b.ovenTempCelsius}°C) + Fogão ${b.stoveGasMinutes}m (~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)"
+        }
+
+        val gasSummaryRows = when (b.gasUsageMode) {
+            GasUsageMode.BOTH -> """
+                <tr><td>Gás Forno (${b.ovenGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.ovenGasGrams)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.ovenGasCost))}</td></tr>
+                <tr><td>Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.stoveGasCost))}</td></tr>
+            """.trimIndent()
+            GasUsageMode.STOVE_ONLY -> """
+                <tr><td>Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.gasCost))}</td></tr>
+            """.trimIndent()
+            GasUsageMode.OVEN_ONLY -> """
+                <tr><td>Gás Forno (${b.totalGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.gasCost))}</td></tr>
+            """.trimIndent()
+        }
+
         val html = """
             <!DOCTYPE html>
             <html lang="pt-BR">
@@ -178,6 +226,7 @@ object MediaAndPrintHelper {
                 table { width: 100%; border-collapse: collapse; }
                 th { text-align: left; font-size: 11px; color: #8c6a58; border-bottom: 1px solid #efd9c8; padding: 6px 4px; }
                 td { padding: 7px 4px; border-bottom: 1px solid #f5ebe3; }
+                .sec-row td { background: #fff3ea; color: #b83b5e; font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; padding: 6px 8px; }
                 .r { text-align: right; white-space: nowrap; }
                 .mut { color: #8c6a58; }
                 .tot td { font-weight: 700; background: #fbeee3; border-bottom: none; }
@@ -195,7 +244,7 @@ object MediaAndPrintHelper {
                   <h1>${escapeHtml(recipe.name)}</h1>
                   <div class="meta">
                     <strong>Rendimento:</strong> ${escapeHtml(yieldDisplay)}<br/>
-                    <strong>Mão de obra:</strong> ${recipe.prepTimeMinutes} min · <strong>Gás:</strong> ${b.totalGasMinutes} min (${b.ovenTempCelsius}°C, ~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)
+                    <strong>Mão de obra:</strong> ${recipe.prepTimeMinutes} min · $gasHeaderMeta
                   </div>
                 </div>
                 $photoColHtml
@@ -220,7 +269,7 @@ object MediaAndPrintHelper {
                   <tbody>
                     <tr><td>Ingredientes / Produtos</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.ingredientsCost))}</td></tr>
                     $wasteRowHtml
-                    <tr><td>Gás (${b.totalGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.gasCost))}</td></tr>
+                    $gasSummaryRows
                     <tr><td>Custos indiretos (${PricingCalculator.formatPercent(recipe.overheadPercent)})</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.overheadCost))}</td></tr>
                     <tr><td>Mão de obra (${recipe.prepTimeMinutes} min)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.laborCost))}</td></tr>
                     <tr><td>Embalagem do lote</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.packagingCost))}</td></tr>
@@ -246,12 +295,174 @@ object MediaAndPrintHelper {
             </html>
         """.trimIndent()
 
+        launchWebPrint(context, "Ficha_Tecnica_${recipe.name.replace(" ", "_")}", html)
+    }
+
+    fun printQuoteSheet(
+        context: Context,
+        pricedQuote: PricedQuote,
+        businessName: String
+    ) {
+        val q = pricedQuote.quote
+        val itemRows = pricedQuote.items.joinToString("") { item ->
+            val subCost = item.unitCost * item.quantity
+            val subSale = item.unitPrice * item.quantity
+            """
+            <tr>
+              <td>${escapeHtml(item.itemName)}</td>
+              <td class="r">${item.quantity}</td>
+              <td class="r">${escapeHtml(PricingCalculator.formatBrl(item.unitCost))}</td>
+              <td class="r">${escapeHtml(PricingCalculator.formatBrl(subCost))}</td>
+              <td class="r">${escapeHtml(PricingCalculator.formatBrl(item.unitPrice))}</td>
+              <td class="r"><strong>${escapeHtml(PricingCalculator.formatBrl(subSale))}</strong></td>
+            </tr>
+            """.trimIndent()
+        }.ifBlank {
+            """<tr><td colspan="6" class="mut">Nenhum produto neste orçamento.</td></tr>"""
+        }
+
+        val deliveryHtml = if (q.deliveryFee > 0.0) {
+            """
+            <tr>
+              <td>Taxa de Entrega</td>
+              <td class="r">${escapeHtml(PricingCalculator.formatBrl(q.deliveryFee))}</td>
+              <td class="r">${escapeHtml(PricingCalculator.formatBrl(q.deliveryFee))}</td>
+            </tr>
+            """.trimIndent()
+        } else ""
+
+        val discountHtml = if (q.discountAmount > 0.0) {
+            """
+            <tr>
+              <td>Desconto aplicado</td>
+              <td class="r">—</td>
+              <td class="r">- ${escapeHtml(PricingCalculator.formatBrl(q.discountAmount))}</td>
+            </tr>
+            """.trimIndent()
+        } else ""
+
+        val dateHtml = if (q.eventDateText.isNotBlank()) {
+            """<strong>Entrega:</strong> ${escapeHtml(q.eventDateText)}"""
+        } else {
+            """<strong>Orçamento de Encomenda</strong>"""
+        }
+
+        val notesHtml = if (q.notes.isNotBlank()) {
+            """
+            <div class="sec">
+              <div class="st">Observações</div>
+              <p class="notes">${escapeHtml(q.notes)}</p>
+            </div>
+            """.trimIndent()
+        } else ""
+
+        val profitMargin = if (pricedQuote.totalPrice > 0.0) {
+            (pricedQuote.netProfit / pricedQuote.totalPrice) * 100.0
+        } else 0.0
+
+        val html = """
+            <!DOCTYPE html>
+            <html lang="pt-BR">
+            <head>
+              <meta charset="utf-8" />
+              <style>
+                body { font-family: sans-serif; color: #231917; margin: 18px; font-size: 13px; }
+                .hd { background: #fbeee3; border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+                .biz { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #8c6a58; font-weight: 700; }
+                h1 { font-size: 20px; margin: 4px 0 6px; color: #231917; }
+                .meta { font-size: 12px; color: #5a4743; }
+                .sec { margin-top: 16px; }
+                .st { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #8c6a58; font-weight: 700; margin-bottom: 6px; }
+                table { width: 100%; border-collapse: collapse; }
+                th { text-align: left; font-size: 11px; color: #8c6a58; border-bottom: 1px solid #efd9c8; padding: 6px 4px; }
+                td { padding: 7px 4px; border-bottom: 1px solid #f5ebe3; }
+                .r { text-align: right; white-space: nowrap; }
+                .mut { color: #8c6a58; }
+                .tot td { font-weight: 700; background: #fbeee3; border-bottom: none; }
+                .summary-grid { margin-top: 16px; display: flex; gap: 10px; }
+                .box { flex: 1; background: #fff3ea; border: 1px solid #efd9c8; border-radius: 12px; padding: 12px 14px; }
+                .v-cost { font-size: 18px; font-weight: 700; color: #5a4743; }
+                .v-sale { font-size: 20px; font-weight: 700; color: #b83b5e; }
+                .v-profit { font-size: 18px; font-weight: 700; color: #2d6a4f; }
+                .notes { background: #fafafa; border: 1px solid #eee; border-radius: 8px; padding: 10px; }
+              </style>
+            </head>
+            <body>
+              <div class="hd">
+                <div class="biz">${escapeHtml(businessName)} · Resumo do Orçamento</div>
+                <h1>${escapeHtml(q.customerName)}</h1>
+                <div class="meta">$dateHtml</div>
+              </div>
+              <div class="sec">
+                <div class="st">Produtos da Encomenda (Custos e Venda)</div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Produto</th>
+                      <th class="r">Qtd.</th>
+                      <th class="r">Custo un.</th>
+                      <th class="r">Custo total</th>
+                      <th class="r">Venda un.</th>
+                      <th class="r">Venda total</th>
+                    </tr>
+                  </thead>
+                  <tbody>$itemRows</tbody>
+                </table>
+              </div>
+              <div class="sec">
+                <div class="st">Totais Financeiros</div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Descrição</th>
+                      <th class="r">Custo</th>
+                      <th class="r">Venda</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Subtotal dos produtos</td>
+                      <td class="r">${escapeHtml(PricingCalculator.formatBrl(pricedQuote.subtotalCost))}</td>
+                      <td class="r">${escapeHtml(PricingCalculator.formatBrl(pricedQuote.subtotalPrice))}</td>
+                    </tr>
+                    $deliveryHtml
+                    $discountHtml
+                    <tr class="tot">
+                      <td>Total Geral</td>
+                      <td class="r">${escapeHtml(PricingCalculator.formatBrl(pricedQuote.totalCost))}</td>
+                      <td class="r">${escapeHtml(PricingCalculator.formatBrl(pricedQuote.totalPrice))}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="summary-grid">
+                <div class="box">
+                  <div class="st">Custo Total</div>
+                  <div class="v-cost">${escapeHtml(PricingCalculator.formatBrl(pricedQuote.totalCost))}</div>
+                </div>
+                <div class="box">
+                  <div class="st">Valor de Venda</div>
+                  <div class="v-sale">${escapeHtml(PricingCalculator.formatBrl(pricedQuote.totalPrice))}</div>
+                </div>
+                <div class="box">
+                  <div class="st">Lucro Líquido (${PricingCalculator.formatPercent(profitMargin)})</div>
+                  <div class="v-profit">${escapeHtml(PricingCalculator.formatBrl(pricedQuote.netProfit))}</div>
+                </div>
+              </div>
+              $notesHtml
+            </body>
+            </html>
+        """.trimIndent()
+
+        launchWebPrint(context, "Orcamento_${q.customerName.replace(" ", "_")}", html)
+    }
+
+    private fun launchWebPrint(context: Context, jobName: String, html: String) {
         val webView = WebView(context)
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
                     ?: return
-                val jobName = "Ficha_Tecnica_${recipe.name.replace(" ", "_")}"
                 val adapter = webView.createPrintDocumentAdapter(jobName)
                 printManager.print(
                     jobName,

@@ -37,6 +37,12 @@ data class CloudRecipe(
     val prepTimeMinutes: Int = 0,
     val gasMinutes: Int = 0,
     val ovenTempCelsius: Int = 180,
+    val gasUsageMode: String = "OVEN",
+    val stoveGasMinutes: Int = 0,
+    val stoveGramsPer30Min: Double = 100.0,
+    val massaMultiplier: Double = 1.0,
+    val recheioMultiplier: Double = 1.0,
+    val coberturaMultiplier: Double = 1.0,
     val packagingCost: Double = 0.0,
     val wastePercent: Double = 0.0,
     val overheadPercent: Double = 15.0,
@@ -60,6 +66,7 @@ data class CloudRecipeItem(
     val quantityUsed: Double = 0.0,
     val unitUsed: String = "g",
     val gasMinutes: Int = 0,
+    val section: String = "GERAL",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

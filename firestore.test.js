@@ -466,4 +466,35 @@ test("Schema hardening: rejects ghost fields, id field in payload, immutable cre
       updatedAt: new Date(Date.now() - 500),
     })
   );
+
+  // Valid subdivided recipe with BOTH oven + stove gas and section items
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recipes").doc("rec_subdiv").set({
+      ...validRecipePayload(ALICE_UID, created),
+      gasUsageMode: "BOTH",
+      stoveGasMinutes: 25,
+      stoveGramsPer30Min: 100.0,
+      massaMultiplier: 1.0,
+      recheioMultiplier: 2.0,
+      coberturaMultiplier: 1.5,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recipe_items").doc("ri_subdiv").set({
+      ...validRecipeItemPayload(ALICE_UID, "rec_subdiv", "ing_1", created),
+      section: "RECHEIO",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recipe_items").doc("ri_bad_sec").set({
+      ...validRecipeItemPayload(ALICE_UID, "rec_subdiv", "ing_1", created),
+      section: "INEXISTENTE",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recipes").doc("rec_bad_gas").set({
+      ...validRecipePayload(ALICE_UID, created),
+      gasUsageMode: "CHURRASQUEIRA",
+    })
+  );
 });

@@ -142,6 +142,31 @@
         "prepTimeMinutes": { "type": "integer" },
         "gasMinutes": { "type": "integer" },
         "ovenTempCelsius": { "type": "integer" },
+        "gasUsageMode": {
+          "type": "string",
+          "enum": ["OVEN", "STOVE", "BOTH"],
+          "description": "Modo de uso do gás: forno, fogão ou ambos."
+        },
+        "stoveGasMinutes": {
+          "type": "integer",
+          "description": "Tempo de uso do fogão em minutos (recheio e cobertura)."
+        },
+        "stoveGramsPer30Min": {
+          "type": "number",
+          "description": "Média de consumo do fogão em gramas a cada 30 minutos."
+        },
+        "massaMultiplier": {
+          "type": "number",
+          "description": "Multiplicador da subdivisão Massa."
+        },
+        "recheioMultiplier": {
+          "type": "number",
+          "description": "Multiplicador da subdivisão Recheio."
+        },
+        "coberturaMultiplier": {
+          "type": "number",
+          "description": "Multiplicador da subdivisão Cobertura."
+        },
         "packagingCost": { "type": "number" },
         "wastePercent": { "type": "number" },
         "overheadPercent": { "type": "number" },
@@ -198,6 +223,11 @@
           "enum": ["g", "kg", "ml", "L", "un"]
         },
         "gasMinutes": { "type": "integer" },
+        "section": {
+          "type": "string",
+          "enum": ["MASSA", "RECHEIO", "COBERTURA", "GERAL"],
+          "description": "Subdivisão da receita à qual o item pertence."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

@@ -101,4 +101,50 @@ class PricingCalculatorTest {
         assertEquals("3 unidades", PricingCalculator.formatYieldDisplay(3.0, "unidades"))
         assertEquals("12 pedaços", PricingCalculator.formatYieldDisplay(12.0, "pedaços"))
     }
+
+    @Test
+    fun `calculates combined oven and stove gas consumption and breakdown`() {
+        val combined = PricingCalculator.calculateCombinedGasConsumption(
+            cylinderPrice = 130.0,
+            cylinderType = com.example.domain.GasCylinderType.P13,
+            mode = com.example.domain.GasUsageMode.BOTH,
+            ovenTempCelsius = 180,
+            ovenMinutes = 30,
+            baseOvenGramsPer30MinAt180 = 200.0,
+            stoveMinutes = 30,
+            stoveGramsPer30Min = 100.0
+        )
+        // P13 = R$0.01/g -> oven 200g (R$2.00) + stove 100g (R$1.00) = 300g (R$3.00)
+        assertEquals(200.0, combined.ovenGramsConsumed, 0.001)
+        assertEquals(2.0, combined.ovenCost, 0.001)
+        assertEquals(100.0, combined.stoveGramsConsumed, 0.001)
+        assertEquals(1.0, combined.stoveCost, 0.001)
+        assertEquals(60, combined.totalMinutes)
+        assertEquals(300.0, combined.totalGramsConsumed, 0.001)
+        assertEquals(3.0, combined.totalCost, 0.001)
+
+        val breakdown = PricingCalculator.calculateBreakdown(
+            ingredientsCost = 57.0,
+            packagingCost = 0.0,
+            prepTimeMinutes = 0,
+            hourlyRate = 0.0,
+            overheadPercent = 0.0,
+            profitMarkupPercent = 100.0,
+            cardFeePercent = 0.0,
+            yieldQuantity = 1.0,
+            yieldUnit = "bolo",
+            combinedGasEstimate = combined,
+            massaMultiplier = 1.0,
+            recheioMultiplier = 2.0,
+            coberturaMultiplier = 1.0,
+            massaCost = 20.0,
+            recheioCost = 30.0,
+            coberturaCost = 7.0
+        )
+        assertEquals(3.0, breakdown.gasCost, 0.001)
+        assertEquals(60.0, breakdown.totalBatchCost, 0.001)
+        assertEquals(120.0, breakdown.suggestedUnitPrice, 0.001)
+        assertEquals(2.0, breakdown.recheioMultiplier, 0.001)
+        assertEquals(30.0, breakdown.recheioCost, 0.001)
+    }
 }

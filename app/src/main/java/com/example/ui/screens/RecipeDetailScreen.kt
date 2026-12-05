@@ -50,7 +50,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.BusinessSettings
 import com.example.data.remote.CloudQuoteItem
+import com.example.domain.GasUsageMode
 import com.example.domain.PricingCalculator
+import com.example.domain.RecipeSection
 import com.example.ui.components.CostDonutChart
 import com.example.ui.components.MoneyText
 import com.example.ui.components.ProductPhotoPickerSection
@@ -270,10 +272,30 @@ fun RecipeDetailScreen(
                                 amount = b.wasteCost
                             )
                         }
-                        BreakdownLine(
-                            label = "Gás (${b.totalGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)",
-                            amount = b.gasCost
-                        )
+                        when (b.gasUsageMode) {
+                            GasUsageMode.BOTH -> {
+                                BreakdownLine(
+                                    label = "Gás Forno (${b.ovenGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.ovenGasGrams)}g)",
+                                    amount = b.ovenGasCost
+                                )
+                                BreakdownLine(
+                                    label = "Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)",
+                                    amount = b.stoveGasCost
+                                )
+                            }
+                            GasUsageMode.STOVE_ONLY -> {
+                                BreakdownLine(
+                                    label = "Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)",
+                                    amount = b.gasCost
+                                )
+                            }
+                            GasUsageMode.OVEN_ONLY -> {
+                                BreakdownLine(
+                                    label = "Gás Forno (${b.totalGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)",
+                                    amount = b.gasCost
+                                )
+                            }
+                        }
                         BreakdownLine("Custos Indiretos (${PricingCalculator.formatPercent(recipe.overheadPercent)})", b.overheadCost)
                         BreakdownLine("Mão de Obra (${recipe.prepTimeMinutes} min)", b.laborCost)
                         BreakdownLine("Embalagem do Lote", b.packagingCost)
@@ -400,7 +422,7 @@ fun RecipeDetailScreen(
                 }
             }
 
-            // Ingredients & Sub-products used
+            // Ingredients & Sub-products used (grouped by subdivision)
             item {
                 Text(
                     text = "Ingredientes e Produtos (${pricedRecipe.lines.size})",
@@ -408,55 +430,126 @@ fun RecipeDetailScreen(
                 )
             }
 
-            itemsIndexed(pricedRecipe.lines, key = { idx, line -> "${line.ingredientId ?: line.subRecipeId}_$idx" }) { _, line ->
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
+            val groupedSections = RecipeSection.entries.mapNotNull { sec ->
+                val secLines = pricedRecipe.lines.filter { it.section == sec }
+                if (secLines.isEmpty()) null else sec to secLines
+            }
+            val showHeaders = groupedSections.size > 1 ||
+                groupedSections.any { it.first != RecipeSection.GERAL }
+
+            groupedSections.forEach { (section, secLines) ->
+                val mult = when (section) {
+                    RecipeSection.MASSA -> b.massaMultiplier
+                    RecipeSection.RECHEIO -> b.recheioMultiplier
+                    RecipeSection.COBERTURA -> b.coberturaMultiplier
+                    RecipeSection.GERAL -> 1.0
+                }
+                val secTotal = secLines.sumOf { it.effectiveLineCost }
+                if (showHeaders) {
+                    item(key = "detail_sec_header_${section.code}") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = line.name,
-                                    style = MaterialTheme.typography.titleSmall
+                                    text = section.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
                                 )
-                                if (line.isProduct) {
+                                if (mult != 1.0) {
                                     Surface(
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
                                         shape = MaterialTheme.shapes.small
                                     ) {
                                         Text(
-                                            text = "Produto",
+                                            text = "${PricingCalculator.formatQuantity(mult)}x",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
                                 }
                             }
-                            val detailText = if (line.isProduct) {
-                                "Usa ${PricingCalculator.formatQuantity(line.quantityUsed)} un (${PricingCalculator.formatBrl(line.packagePrice)} / un)"
-                            } else {
-                                "Usa ${PricingCalculator.formatQuantity(line.quantityUsed)} ${line.unitUsed.symbol}  •  Emb: ${PricingCalculator.formatQuantity(line.packageQuantity)} ${line.packageUnit.symbol} (${PricingCalculator.formatBrl(line.packagePrice)})"
-                            }
-                            Text(
-                                text = detailText + if (line.gasMinutes > 0) "  •  Gás: ${line.gasMinutes} min" else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            MoneyText(
+                                amount = secTotal,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        MoneyText(amount = line.lineCost, fontSize = 15.sp)
+                    }
+                }
+
+                itemsIndexed(
+                    secLines,
+                    key = { idx, line -> "sec_${section.code}_${line.ingredientId ?: line.subRecipeId}_$idx" }
+                ) { _, line ->
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = line.name,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    if (line.isProduct) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            shape = MaterialTheme.shapes.small
+                                        ) {
+                                            Text(
+                                                text = "Produto",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                val detailText = if (line.isProduct) {
+                                    "Usa ${PricingCalculator.formatQuantity(line.quantityUsed)} un (${PricingCalculator.formatBrl(line.packagePrice)} / un)"
+                                } else {
+                                    "Usa ${PricingCalculator.formatQuantity(line.quantityUsed)} ${line.unitUsed.symbol}  •  Emb: ${PricingCalculator.formatQuantity(line.packageQuantity)} ${line.packageUnit.symbol} (${PricingCalculator.formatBrl(line.packagePrice)})"
+                                }
+                                Text(
+                                    text = detailText + if (line.gasMinutes > 0) "  •  Gás: ${line.gasMinutes} min" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                MoneyText(amount = line.effectiveLineCost, fontSize = 15.sp)
+                                if (line.sectionMultiplier != 1.0) {
+                                    Text(
+                                        text = "${PricingCalculator.formatQuantity(line.sectionMultiplier)}x ${PricingCalculator.formatBrl(line.lineCost)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

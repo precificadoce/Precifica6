@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,6 +53,7 @@ import com.example.domain.PricingCalculator
 import com.example.ui.components.CostDonutChart
 import com.example.ui.components.EditablePercentSlider
 import com.example.ui.components.MoneyText
+import com.example.util.MediaAndPrintHelper
 import com.example.viewmodel.PricedQuote
 import com.example.viewmodel.PricedRecipe
 import kotlin.math.roundToInt
@@ -73,6 +76,7 @@ fun QuickCalculatorScreen(
 fun QuotesScreen(
     recipes: List<PricedRecipe>,
     quotes: List<PricedQuote>,
+    businessName: String = "Minha Confeitaria",
     openCreateTrigger: Int,
     onSaveQuote: (String, String, Double, Double, String, List<CloudQuoteItem>) -> Unit,
     onDeleteQuote: (String) -> Unit,
@@ -87,6 +91,7 @@ fun QuotesScreen(
     ) {
         QuotesListContent(
             quotes = quotes,
+            businessName = businessName,
             hasProducts = recipes.isNotEmpty(),
             onCreateNewQuote = { showNewQuoteDialog = true },
             onDeleteQuote = onDeleteQuote
@@ -150,6 +155,7 @@ fun CalculatorAndQuotesScreen(
         } else {
             QuotesListContent(
                 quotes = quotes,
+                businessName = settings.businessName,
                 hasProducts = recipes.isNotEmpty(),
                 onCreateNewQuote = { showNewQuoteDialog = true },
                 onDeleteQuote = onDeleteQuote
@@ -362,10 +368,13 @@ private fun QuickCalculatorContent(settings: BusinessSettings) {
 @Composable
 private fun QuotesListContent(
     quotes: List<PricedQuote>,
+    businessName: String,
     hasProducts: Boolean,
     onCreateNewQuote: () -> Unit,
     onDeleteQuote: (String) -> Unit
 ) {
+    val context = LocalContext.current
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
@@ -431,20 +440,50 @@ private fun QuotesListContent(
                                     )
                                 }
                             }
-                            IconButton(onClick = { onDeleteQuote(pq.quote.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Excluir orçamento")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        MediaAndPrintHelper.printQuoteSheet(
+                                            context = context,
+                                            pricedQuote = pq,
+                                            businessName = businessName
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("print_quote_${pq.quote.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Print,
+                                        contentDescription = "Imprimir orçamento com custos e venda",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteQuote(pq.quote.id) },
+                                    modifier = Modifier.testTag("delete_quote_${pq.quote.id}")
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Excluir orçamento")
+                                }
                             }
                         }
 
                         pq.items.forEach { item ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "${item.quantity}x ${item.itemName}",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${item.quantity}x ${item.itemName}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "Custo: ${PricingCalculator.formatBrl(item.unitCost * item.quantity)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 MoneyText(item.unitPrice * item.quantity, fontSize = 13.sp)
                             }
                         }
@@ -456,6 +495,10 @@ private fun QuotesListContent(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column {
+                                Text("Custo Total", style = MaterialTheme.typography.labelSmall)
+                                MoneyText(pq.totalCost, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Total Cliente", style = MaterialTheme.typography.labelSmall)
                                 MoneyText(pq.totalPrice, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
                             }

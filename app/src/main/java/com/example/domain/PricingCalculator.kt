@@ -23,6 +23,31 @@ enum class GasCylinderType(
     }
 }
 
+enum class RecipeSection(val code: String, val label: String) {
+    MASSA("MASSA", "Massa"),
+    RECHEIO("RECHEIO", "Recheio"),
+    COBERTURA("COBERTURA", "Cobertura"),
+    GERAL("GERAL", "Geral");
+
+    companion object {
+        fun fromCode(code: String?): RecipeSection =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: GERAL
+
+        val primarySections: List<RecipeSection> = listOf(MASSA, RECHEIO, COBERTURA)
+    }
+}
+
+enum class GasUsageMode(val code: String, val label: String) {
+    OVEN_ONLY("OVEN", "Forno"),
+    STOVE_ONLY("STOVE", "Fogão"),
+    BOTH("BOTH", "Forno + Fogão");
+
+    companion object {
+        fun fromCode(code: String?): GasUsageMode =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: OVEN_ONLY
+    }
+}
+
 data class GasConsumptionEstimate(
     val cylinderType: GasCylinderType,
     val cylinderPrice: Double,
@@ -32,6 +57,24 @@ data class GasConsumptionEstimate(
     val gramsConsumed: Double,
     val totalCost: Double,
     val costPerMinute: Double
+)
+
+data class CombinedGasConsumptionEstimate(
+    val cylinderType: GasCylinderType,
+    val cylinderPrice: Double,
+    val mode: GasUsageMode,
+    val ovenTempCelsius: Int,
+    val ovenMinutes: Int,
+    val ovenGramsPer30Min: Double,
+    val ovenGramsConsumed: Double,
+    val ovenCost: Double,
+    val stoveMinutes: Int,
+    val stoveGramsPer30Min: Double,
+    val stoveGramsConsumed: Double,
+    val stoveCost: Double,
+    val totalMinutes: Int,
+    val totalGramsConsumed: Double,
+    val totalCost: Double
 )
 
 data class PricedIngredientLine(
@@ -45,8 +88,12 @@ data class PricedIngredientLine(
     val packageUnit: MeasurementUnit,
     val packagePrice: Double,
     val gasMinutes: Int = 0,
-    val lineCost: Double
-)
+    val lineCost: Double,
+    val section: RecipeSection = RecipeSection.GERAL,
+    val sectionMultiplier: Double = 1.0
+) {
+    val effectiveLineCost: Double get() = lineCost * sectionMultiplier
+}
 
 data class RecipePricingBreakdown(
     val ingredientsCost: Double,
@@ -56,6 +103,21 @@ data class RecipePricingBreakdown(
     val totalGasMinutes: Int = 0,
     val gasGramsConsumed: Double = 0.0,
     val ovenTempCelsius: Int = 180,
+    val gasUsageMode: GasUsageMode = GasUsageMode.OVEN_ONLY,
+    val ovenGasMinutes: Int = totalGasMinutes,
+    val ovenGasGrams: Double = gasGramsConsumed,
+    val ovenGasCost: Double = gasCost,
+    val stoveGasMinutes: Int = 0,
+    val stoveGramsPer30Min: Double = 100.0,
+    val stoveGasGrams: Double = 0.0,
+    val stoveGasCost: Double = 0.0,
+    val massaMultiplier: Double = 1.0,
+    val recheioMultiplier: Double = 1.0,
+    val coberturaMultiplier: Double = 1.0,
+    val massaCost: Double = 0.0,
+    val recheioCost: Double = 0.0,
+    val coberturaCost: Double = 0.0,
+    val geralCost: Double = 0.0,
     val overheadCost: Double,
     val laborCost: Double,
     val packagingCost: Double,
@@ -168,6 +230,82 @@ object PricingCalculator {
         )
     }
 
+    fun calculateStoveGasConsumption(
+        cylinderPrice: Double,
+        cylinderType: GasCylinderType,
+        minutes: Int,
+        stoveGramsPer30Min: Double = 100.0
+    ): GasConsumptionEstimate {
+        val safePrice = max(0.0, cylinderPrice)
+        val safeMinutes = max(0, minutes)
+        val safeGramsPer30 = stoveGramsPer30Min.coerceIn(20.0, 600.0)
+        val gramsPerMinute = safeGramsPer30 / 30.0
+        val gramsConsumed = gramsPerMinute * safeMinutes
+        val costPerGram = if (cylinderType.weightGrams > 0.0) {
+            safePrice / cylinderType.weightGrams
+        } else {
+            0.0
+        }
+        val costPerMinute = gramsPerMinute * costPerGram
+        val totalCost = gramsConsumed * costPerGram
+
+        return GasConsumptionEstimate(
+            cylinderType = cylinderType,
+            cylinderPrice = safePrice,
+            ovenTempCelsius = 180,
+            minutes = safeMinutes,
+            gramsPer30Min = safeGramsPer30,
+            gramsConsumed = gramsConsumed,
+            totalCost = totalCost,
+            costPerMinute = costPerMinute
+        )
+    }
+
+    fun calculateCombinedGasConsumption(
+        cylinderPrice: Double,
+        cylinderType: GasCylinderType,
+        mode: GasUsageMode,
+        ovenTempCelsius: Int,
+        ovenMinutes: Int,
+        baseOvenGramsPer30MinAt180: Double = 200.0,
+        stoveMinutes: Int = 0,
+        stoveGramsPer30Min: Double = 100.0
+    ): CombinedGasConsumptionEstimate {
+        val activeOvenMinutes = if (mode == GasUsageMode.STOVE_ONLY) 0 else max(0, ovenMinutes)
+        val activeStoveMinutes = if (mode == GasUsageMode.OVEN_ONLY) 0 else max(0, stoveMinutes)
+
+        val ovenEst = calculateGasConsumption(
+            cylinderPrice = cylinderPrice,
+            cylinderType = cylinderType,
+            ovenTempCelsius = ovenTempCelsius,
+            minutes = activeOvenMinutes,
+            baseGramsPer30MinAt180 = baseOvenGramsPer30MinAt180
+        )
+        val stoveEst = calculateStoveGasConsumption(
+            cylinderPrice = cylinderPrice,
+            cylinderType = cylinderType,
+            minutes = activeStoveMinutes,
+            stoveGramsPer30Min = stoveGramsPer30Min
+        )
+        return CombinedGasConsumptionEstimate(
+            cylinderType = cylinderType,
+            cylinderPrice = ovenEst.cylinderPrice,
+            mode = mode,
+            ovenTempCelsius = ovenEst.ovenTempCelsius,
+            ovenMinutes = activeOvenMinutes,
+            ovenGramsPer30Min = ovenEst.gramsPer30Min,
+            ovenGramsConsumed = ovenEst.gramsConsumed,
+            ovenCost = ovenEst.totalCost,
+            stoveMinutes = activeStoveMinutes,
+            stoveGramsPer30Min = stoveEst.gramsPer30Min,
+            stoveGramsConsumed = stoveEst.gramsConsumed,
+            stoveCost = stoveEst.totalCost,
+            totalMinutes = activeOvenMinutes + activeStoveMinutes,
+            totalGramsConsumed = ovenEst.gramsConsumed + stoveEst.gramsConsumed,
+            totalCost = ovenEst.totalCost + stoveEst.totalCost
+        )
+    }
+
     fun calculateIngredientLineCost(
         quantityUsed: Double,
         unitUsed: MeasurementUnit,
@@ -226,7 +364,15 @@ object PricingCalculator {
         gasCostPerMinute: Double = 0.0,
         ovenTempCelsius: Int = 180,
         gasGramsConsumed: Double = 0.0,
-        wastePercent: Double = 0.0
+        wastePercent: Double = 0.0,
+        combinedGasEstimate: CombinedGasConsumptionEstimate? = null,
+        massaMultiplier: Double = 1.0,
+        recheioMultiplier: Double = 1.0,
+        coberturaMultiplier: Double = 1.0,
+        massaCost: Double = 0.0,
+        recheioCost: Double = 0.0,
+        coberturaCost: Double = 0.0,
+        geralCost: Double = 0.0
     ): RecipePricingBreakdown {
         val safeYield = max(1.0, yieldQuantity)
         val safeIngredients = max(0.0, ingredientsCost)
@@ -237,11 +383,13 @@ object PricingCalculator {
         val safeFeePct = cardFeePercent.coerceIn(0.0, 50.0)
         val safeMinutes = max(0, prepTimeMinutes)
         val safeHourly = max(0.0, hourlyRate)
-        val safeGasMinutes = max(0, gasMinutes)
+        val safeGasMinutes = combinedGasEstimate?.totalMinutes ?: max(0, gasMinutes)
         val safeGasRate = max(0.0, gasCostPerMinute)
 
         val wasteCost = safeIngredients * (safeWastePct / 100.0)
-        val gasCost = safeGasMinutes * safeGasRate
+        val gasCost = combinedGasEstimate?.totalCost ?: (safeGasMinutes * safeGasRate)
+        val resolvedGasGrams = combinedGasEstimate?.totalGramsConsumed ?: max(0.0, gasGramsConsumed)
+        val resolvedOvenTemp = combinedGasEstimate?.ovenTempCelsius ?: ovenTempCelsius
         val overheadCost = safeIngredients * (safeOverheadPct / 100.0)
         val laborCost = (safeMinutes / 60.0) * safeHourly
         val totalBatchCost = safeIngredients + wasteCost + gasCost + overheadCost + laborCost + safePackaging
@@ -269,8 +417,23 @@ object PricingCalculator {
             wastePercent = safeWastePct,
             gasCost = gasCost,
             totalGasMinutes = safeGasMinutes,
-            gasGramsConsumed = max(0.0, gasGramsConsumed),
-            ovenTempCelsius = ovenTempCelsius,
+            gasGramsConsumed = resolvedGasGrams,
+            ovenTempCelsius = resolvedOvenTemp,
+            gasUsageMode = combinedGasEstimate?.mode ?: GasUsageMode.OVEN_ONLY,
+            ovenGasMinutes = combinedGasEstimate?.ovenMinutes ?: safeGasMinutes,
+            ovenGasGrams = combinedGasEstimate?.ovenGramsConsumed ?: resolvedGasGrams,
+            ovenGasCost = combinedGasEstimate?.ovenCost ?: gasCost,
+            stoveGasMinutes = combinedGasEstimate?.stoveMinutes ?: 0,
+            stoveGramsPer30Min = combinedGasEstimate?.stoveGramsPer30Min ?: 100.0,
+            stoveGasGrams = combinedGasEstimate?.stoveGramsConsumed ?: 0.0,
+            stoveGasCost = combinedGasEstimate?.stoveCost ?: 0.0,
+            massaMultiplier = massaMultiplier,
+            recheioMultiplier = recheioMultiplier,
+            coberturaMultiplier = coberturaMultiplier,
+            massaCost = massaCost,
+            recheioCost = recheioCost,
+            coberturaCost = coberturaCost,
+            geralCost = geralCost,
             overheadCost = overheadCost,
             laborCost = laborCost,
             packagingCost = safePackaging,

@@ -313,6 +313,7 @@ fun PrecificaDoceApp(
                             QuotesScreen(
                                 recipes = uiState.recipes,
                                 quotes = uiState.quotes,
+                                businessName = uiState.settings.businessName,
                                 openCreateTrigger = openQuoteDialogTrigger,
                                 onSaveQuote = { customer, date, delivery, discount, notes, items ->
                                     viewModel.saveQuote(customer, date, delivery, discount, notes, items)
@@ -452,8 +453,8 @@ fun PrecificaDoceApp(
                                         navController.popBackStack()
                                     }
                                 },
-                                onQuickAddIngredient = { name, cat, qty, unit, price ->
-                                    viewModel.saveIngredient("", name, cat, qty, unit, price)
+                                onSaveIngredient = { id, ingName, cat, qty, unit, price ->
+                                    viewModel.saveIngredient(id, ingName, cat, qty, unit, price)
                                 },
                                 onAddProductCategory = { viewModel.addProductCategory(it) },
                                 onRenameProductCategory = { oldName, newName -> viewModel.renameProductCategory(oldName, newName) },

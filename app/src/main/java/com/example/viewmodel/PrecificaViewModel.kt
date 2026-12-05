@@ -18,10 +18,12 @@ import com.example.data.remote.CloudRecipeWithItems
 import com.example.data.remote.CloudQuoteWithItems
 import com.example.data.remote.FirestorePrecificaRepository
 import com.example.domain.GasCylinderType
+import com.example.domain.GasUsageMode
 import com.example.domain.MeasurementUnit
 import com.example.domain.PricedIngredientLine
 import com.example.domain.PricingCalculator
 import com.example.domain.RecipePricingBreakdown
+import com.example.domain.RecipeSection
 import com.example.util.MediaAndPrintHelper
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -322,7 +324,20 @@ class PrecificaViewModel(
         }
 
         visiting.add(recipeId)
+        val massaMult = rel.recipe.massaMultiplier.coerceIn(0.1, 100.0)
+        val recheioMult = rel.recipe.recheioMultiplier.coerceIn(0.1, 100.0)
+        val coberturaMult = rel.recipe.coberturaMultiplier.coerceIn(0.1, 100.0)
+
+        fun multiplierFor(section: RecipeSection): Double = when (section) {
+            RecipeSection.MASSA -> massaMult
+            RecipeSection.RECHEIO -> recheioMult
+            RecipeSection.COBERTURA -> coberturaMult
+            RecipeSection.GERAL -> 1.0
+        }
+
         val lines = rel.items.mapNotNull { used ->
+            val section = RecipeSection.fromCode(used.section)
+            val mult = multiplierFor(section)
             if (used.itemType == CloudRecipeItem.TYPE_PRODUCT) {
                 val subId = used.subRecipeId ?: return@mapNotNull null
                 val subExists = recipeMap[subId] ?: return@mapNotNull null
@@ -346,7 +361,9 @@ class PrecificaViewModel(
                     packageUnit = MeasurementUnit.UNITS,
                     packagePrice = unitCost,
                     gasMinutes = used.gasMinutes,
-                    lineCost = used.quantityUsed * unitCost
+                    lineCost = used.quantityUsed * unitCost,
+                    section = section,
+                    sectionMultiplier = mult
                 )
             } else {
                 val ingId = used.ingredientId ?: return@mapNotNull null
@@ -371,21 +388,35 @@ class PrecificaViewModel(
                     packageUnit = packUnit,
                     packagePrice = ing.packagePrice,
                     gasMinutes = used.gasMinutes,
-                    lineCost = cost
+                    lineCost = cost,
+                    section = section,
+                    sectionMultiplier = mult
                 )
             }
         }
         visiting.remove(recipeId)
 
-        val ingredientsSum = lines.sumOf { it.lineCost }
-        val totalGasMinutes = if (rel.recipe.gasMinutes > 0) {
+        val massaCost = lines.filter { it.section == RecipeSection.MASSA }.sumOf { it.effectiveLineCost }
+        val recheioCost = lines.filter { it.section == RecipeSection.RECHEIO }.sumOf { it.effectiveLineCost }
+        val coberturaCost = lines.filter { it.section == RecipeSection.COBERTURA }.sumOf { it.effectiveLineCost }
+        val geralCost = lines.filter { it.section == RecipeSection.GERAL }.sumOf { it.effectiveLineCost }
+        val ingredientsSum = massaCost + recheioCost + coberturaCost + geralCost
+
+        val legacyOvenMinutes = if (rel.recipe.gasMinutes > 0) {
             rel.recipe.gasMinutes
         } else {
             lines.sumOf { it.gasMinutes }
         }
-        val gasEstimate = settings.estimateGas(
-            minutes = totalGasMinutes,
-            ovenTempCelsius = rel.recipe.ovenTempCelsius
+        val gasMode = GasUsageMode.fromCode(rel.recipe.gasUsageMode)
+        val combinedGas = PricingCalculator.calculateCombinedGasConsumption(
+            cylinderPrice = settings.gasCylinderPrice,
+            cylinderType = settings.gasCylinderType,
+            mode = gasMode,
+            ovenTempCelsius = rel.recipe.ovenTempCelsius,
+            ovenMinutes = legacyOvenMinutes,
+            baseOvenGramsPer30MinAt180 = settings.gasGramsPer30MinAt180,
+            stoveMinutes = rel.recipe.stoveGasMinutes,
+            stoveGramsPer30Min = rel.recipe.stoveGramsPer30Min
         )
         val breakdown = PricingCalculator.calculateBreakdown(
             ingredientsCost = ingredientsSum,
@@ -397,11 +428,15 @@ class PrecificaViewModel(
             cardFeePercent = rel.recipe.cardFeePercent,
             yieldQuantity = rel.recipe.yieldQuantity,
             yieldUnit = rel.recipe.yieldUnit,
-            gasMinutes = totalGasMinutes,
-            gasCostPerMinute = gasEstimate.costPerMinute,
-            ovenTempCelsius = gasEstimate.ovenTempCelsius,
-            gasGramsConsumed = gasEstimate.gramsConsumed,
-            wastePercent = rel.recipe.wastePercent
+            wastePercent = rel.recipe.wastePercent,
+            combinedGasEstimate = combinedGas,
+            massaMultiplier = massaMult,
+            recheioMultiplier = recheioMult,
+            coberturaMultiplier = coberturaMult,
+            massaCost = massaCost,
+            recheioCost = recheioCost,
+            coberturaCost = coberturaCost,
+            geralCost = geralCost
         )
 
         return PricedRecipe(

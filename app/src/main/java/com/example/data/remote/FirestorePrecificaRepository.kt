@@ -7,8 +7,10 @@ import com.example.data.preferences.BusinessSettings
 import com.example.data.preferences.BusinessSettingsRepository
 import com.example.data.preferences.DEFAULT_INGREDIENT_CATEGORIES
 import com.example.data.preferences.DEFAULT_PRODUCT_CATEGORIES
+import com.example.domain.GasUsageMode
 import com.example.domain.MeasurementUnit
 import com.example.domain.PricingCalculator
+import com.example.domain.RecipeSection
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -275,6 +277,12 @@ class FirestorePrecificaRepository(
             val safePrep = recipe.prepTimeMinutes.coerceIn(0, 10000)
             val safeGasMin = recipe.gasMinutes.coerceIn(0, 10000)
             val safeOvenTemp = recipe.ovenTempCelsius.coerceIn(100, 320)
+            val safeGasMode = GasUsageMode.fromCode(recipe.gasUsageMode).code
+            val safeStoveMin = recipe.stoveGasMinutes.coerceIn(0, 10000)
+            val safeStoveGrams = recipe.stoveGramsPer30Min.coerceIn(20.0, 600.0)
+            val safeMassaMult = recipe.massaMultiplier.coerceIn(0.1, 100.0)
+            val safeRecheioMult = recipe.recheioMultiplier.coerceIn(0.1, 100.0)
+            val safeCoberturaMult = recipe.coberturaMultiplier.coerceIn(0.1, 100.0)
             val safePack = recipe.packagingCost.coerceAtLeast(0.0)
             val safeWaste = recipe.wastePercent.coerceIn(0.0, 100.0)
             val safeOverhead = recipe.overheadPercent.coerceIn(0.0, 200.0)
@@ -303,6 +311,12 @@ class FirestorePrecificaRepository(
                     put("prepTimeMinutes", safePrep)
                     put("gasMinutes", safeGasMin)
                     put("ovenTempCelsius", safeOvenTemp)
+                    put("gasUsageMode", safeGasMode)
+                    put("stoveGasMinutes", safeStoveMin)
+                    put("stoveGramsPer30Min", safeStoveGrams)
+                    put("massaMultiplier", safeMassaMult)
+                    put("recheioMultiplier", safeRecheioMult)
+                    put("coberturaMultiplier", safeCoberturaMult)
                     put("packagingCost", safePack)
                     put("wastePercent", safeWaste)
                     put("overheadPercent", safeOverhead)
@@ -323,6 +337,12 @@ class FirestorePrecificaRepository(
                     "prepTimeMinutes" to safePrep,
                     "gasMinutes" to safeGasMin,
                     "ovenTempCelsius" to safeOvenTemp,
+                    "gasUsageMode" to safeGasMode,
+                    "stoveGasMinutes" to safeStoveMin,
+                    "stoveGramsPer30Min" to safeStoveGrams,
+                    "massaMultiplier" to safeMassaMult,
+                    "recheioMultiplier" to safeRecheioMult,
+                    "coberturaMultiplier" to safeCoberturaMult,
                     "packagingCost" to safePack,
                     "wastePercent" to safeWaste,
                     "overheadPercent" to safeOverhead,
@@ -353,6 +373,7 @@ class FirestorePrecificaRepository(
                         put("quantityUsed", item.quantityUsed.coerceAtLeast(0.0001))
                         put("unitUsed", MeasurementUnit.fromSymbol(item.unitUsed).symbol)
                         put("gasMinutes", item.gasMinutes.coerceIn(0, 1440))
+                        put("section", RecipeSection.fromCode(item.section).code)
                         put("createdAt", FieldValue.serverTimestamp())
                         put("updatedAt", FieldValue.serverTimestamp())
                     }

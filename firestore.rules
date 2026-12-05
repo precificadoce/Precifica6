@@ -134,6 +134,12 @@ service cloud.firestore {
              data.prepTimeMinutes is int && data.prepTimeMinutes >= 0 && data.prepTimeMinutes <= 10000 &&
              data.gasMinutes is int && data.gasMinutes >= 0 && data.gasMinutes <= 10000 &&
              data.ovenTempCelsius is int && data.ovenTempCelsius >= 100 && data.ovenTempCelsius <= 320 &&
+             (!('gasUsageMode' in data) || data.gasUsageMode in ['OVEN', 'STOVE', 'BOTH']) &&
+             (!('stoveGasMinutes' in data) || (data.stoveGasMinutes is int && data.stoveGasMinutes >= 0 && data.stoveGasMinutes <= 10000)) &&
+             (!('stoveGramsPer30Min' in data) || isNumberInRange(data.stoveGramsPer30Min, 20, 600)) &&
+             (!('massaMultiplier' in data) || isNumberInRange(data.massaMultiplier, 0.1, 100)) &&
+             (!('recheioMultiplier' in data) || isNumberInRange(data.recheioMultiplier, 0.1, 100)) &&
+             (!('coberturaMultiplier' in data) || isNumberInRange(data.coberturaMultiplier, 0.1, 100)) &&
              isNonNegNumber(data.packagingCost) &&
              isNumberInRange(data.wastePercent, 0, 100) &&
              isNumberInRange(data.overheadPercent, 0, 200) &&
@@ -156,6 +162,7 @@ service cloud.firestore {
              isPosNumber(data.quantityUsed) &&
              isValidUnit(data.unitUsed) &&
              data.gasMinutes is int && data.gasMinutes >= 0 && data.gasMinutes <= 1440 &&
+             (!('section' in data) || data.section in ['MASSA', 'RECHEIO', 'COBERTURA', 'GERAL']) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -357,8 +364,10 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'name', 'category', 'yieldQuantity', 'yieldUnit',
-                         'prepTimeMinutes', 'gasMinutes', 'ovenTempCelsius', 'packagingCost',
-                         'wastePercent', 'overheadPercent', 'profitMarkupPercent',
+                         'prepTimeMinutes', 'gasMinutes', 'ovenTempCelsius',
+                         'gasUsageMode', 'stoveGasMinutes', 'stoveGramsPer30Min',
+                         'massaMultiplier', 'recheioMultiplier', 'coberturaMultiplier',
+                         'packagingCost', 'wastePercent', 'overheadPercent', 'profitMarkupPercent',
                          'cardFeePercent', 'notes', 'photoPath', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidRecipe(incoming(), userId);
@@ -369,8 +378,10 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'name', 'category', 'yieldQuantity', 'yieldUnit',
-                         'prepTimeMinutes', 'gasMinutes', 'ovenTempCelsius', 'packagingCost',
-                         'wastePercent', 'overheadPercent', 'profitMarkupPercent',
+                         'prepTimeMinutes', 'gasMinutes', 'ovenTempCelsius',
+                         'gasUsageMode', 'stoveGasMinutes', 'stoveGramsPer30Min',
+                         'massaMultiplier', 'recheioMultiplier', 'coberturaMultiplier',
+                         'packagingCost', 'wastePercent', 'overheadPercent', 'profitMarkupPercent',
                          'cardFeePercent', 'notes', 'photoPath', 'updatedAt'
                        ]);
       allow delete: if hasBakeryAccess(userId) && isValidId(recipeId);
@@ -388,7 +399,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'recipeId', 'itemType', 'ingredientId',
                          'subRecipeId', 'quantityUsed', 'unitUsed', 'gasMinutes',
-                         'createdAt', 'updatedAt'
+                         'section', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidRecipeItem(incoming(), userId);
       allow update: if hasBakeryAccess(userId) &&
@@ -398,7 +409,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'recipeId', 'itemType', 'ingredientId', 'subRecipeId',
-                         'quantityUsed', 'unitUsed', 'gasMinutes', 'updatedAt'
+                         'quantityUsed', 'unitUsed', 'gasMinutes', 'section', 'updatedAt'
                        ]);
       allow delete: if hasBakeryAccess(userId) && isValidId(itemId);
     }
