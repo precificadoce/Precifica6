@@ -13,10 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +58,7 @@ fun RecipesScreen(
     onCreateProduct: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onDuplicateProduct: (String) -> Unit,
+    onOpenAiAdvisor: (String?) -> Unit = {},
     onLoadStarterCatalog: () -> Unit,
     onAddCategory: (String) -> Unit,
     onRenameCategory: (String, String) -> Unit,
@@ -131,6 +135,20 @@ fun RecipesScreen(
                 onSelectCategory = { selectedCategory = it },
                 onManageCategories = { showCategoryManager = true }
             )
+        }
+
+        item {
+            FilledTonalButton(
+                onClick = { onOpenAiAdvisor(null) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("products_ai_advisor_btn")
+            ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Consultor de Preços e Margens IA")
+            }
         }
 
         if (filtered.isNotEmpty()) {

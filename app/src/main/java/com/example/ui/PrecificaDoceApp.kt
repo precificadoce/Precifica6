@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.ui.components.PricingAdvisorDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.IngredientsScreen
 import com.example.ui.screens.QuickCalculatorScreen
@@ -107,9 +109,15 @@ fun PrecificaDoceApp(
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val receiptScanState by viewModel.receiptScanState.collectAsStateWithLifecycle()
+    val recipeAiState by viewModel.recipeAiState.collectAsStateWithLifecycle()
+    val advisorState by viewModel.advisorState.collectAsStateWithLifecycle()
+    val quoteWhatsAppState by viewModel.quoteWhatsAppState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var openIngredientDialogTrigger by remember { mutableIntStateOf(0) }
     var openQuoteDialogTrigger by remember { mutableIntStateOf(0) }
+    var showAdvisorDialog by remember { mutableStateOf(false) }
+    var pendingAdvisorPrompt by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(feedback) {
         feedback?.let { msg ->
@@ -285,6 +293,10 @@ fun PrecificaDoceApp(
                                 onOpenProducts = { navigateTopLevel(NavRoutes.PRODUCTS) },
                                 onOpenProductDetail = { id -> navController.navigate(NavRoutes.productDetail(id)) },
                                 onOpenSettings = { navController.navigate(NavRoutes.SETTINGS) },
+                                onOpenAiAdvisor = { prompt ->
+                                    pendingAdvisorPrompt = prompt
+                                    showAdvisorDialog = true
+                                },
                                 onHeroPhotoChanged = { viewModel.updateHeroPhoto(it) },
                                 onLoadStarterCatalog = { viewModel.loadStarterCatalog() },
                                 onAcceptSharedInvite = { viewModel.acceptAndOpenInvite(it) },
@@ -302,6 +314,10 @@ fun PrecificaDoceApp(
                                 onDuplicateProduct = { id ->
                                     navController.navigate(NavRoutes.productEditor(duplicateFromId = id))
                                 },
+                                onOpenAiAdvisor = { prompt ->
+                                    pendingAdvisorPrompt = prompt
+                                    showAdvisorDialog = true
+                                },
                                 onLoadStarterCatalog = { viewModel.loadStarterCatalog() },
                                 onAddCategory = { viewModel.addProductCategory(it) },
                                 onRenameCategory = { oldName, newName -> viewModel.renameProductCategory(oldName, newName) },
@@ -314,6 +330,11 @@ fun PrecificaDoceApp(
                                 recipes = uiState.recipes,
                                 quotes = uiState.quotes,
                                 businessName = uiState.settings.businessName,
+                                quoteWhatsAppState = quoteWhatsAppState,
+                                onGenerateWhatsAppMessage = { pq, tone ->
+                                    viewModel.generateQuoteWhatsAppMessage(pq, tone)
+                                },
+                                onResetWhatsAppMessage = { viewModel.resetQuoteWhatsAppMessage() },
                                 openCreateTrigger = openQuoteDialogTrigger,
                                 onSaveQuote = { customer, date, delivery, discount, notes, items ->
                                     viewModel.saveQuote(customer, date, delivery, discount, notes, items)
@@ -326,6 +347,14 @@ fun PrecificaDoceApp(
                             IngredientsScreen(
                                 ingredients = uiState.ingredients,
                                 categories = uiState.settings.ingredientCategories,
+                                receiptScanState = receiptScanState,
+                                onScanReceipt = { bitmap, note ->
+                                    viewModel.scanReceiptImage(bitmap, note)
+                                },
+                                onSaveScannedIngredients = { items, onDone ->
+                                    viewModel.saveScannedIngredients(items, onDone)
+                                },
+                                onResetReceiptScan = { viewModel.resetReceiptScan() },
                                 onSaveIngredient = { id, name, cat, qty, unit, price ->
                                     viewModel.saveIngredient(id, name, cat, qty, unit, price)
                                 },
@@ -407,6 +436,10 @@ fun PrecificaDoceApp(
                                         items = listOf(item)
                                     )
                                     navigateTopLevel(NavRoutes.QUOTES)
+                                },
+                                onOpenAiAdvisor = { prompt ->
+                                    pendingAdvisorPrompt = prompt
+                                    showAdvisorDialog = true
                                 }
                             )
                         }
@@ -442,6 +475,14 @@ fun PrecificaDoceApp(
                                 allIngredients = uiState.ingredients,
                                 allProducts = uiState.recipes,
                                 settings = uiState.settings,
+                                recipeAiState = recipeAiState,
+                                onAnalyzeRecipeWithAi = { text, bitmap ->
+                                    viewModel.parseRecipeWithAi(text, bitmap)
+                                },
+                                onApplyRecipeAiDraft = { draft, selectedItems, onApplied ->
+                                    viewModel.applyAiRecipeDraft(draft, selectedItems, onApplied)
+                                },
+                                onResetRecipeAi = { viewModel.resetRecipeAiParse() },
                                 onSave = { recipe, items, cylType, cylPrice, baseGrams ->
                                     viewModel.saveRecipe(
                                         recipe = recipe,
@@ -469,5 +510,18 @@ fun PrecificaDoceApp(
                 }
             }
         }
+    }
+
+    if (showAdvisorDialog) {
+        PricingAdvisorDialog(
+            state = advisorState,
+            initialPrompt = pendingAdvisorPrompt,
+            onSendQuestion = { q -> viewModel.sendAdvisorQuestion(q) },
+            onClearChat = { viewModel.clearAdvisorChat() },
+            onDismiss = {
+                showAdvisorDialog = false
+                pendingAdvisorPrompt = null
+            }
+        )
     }
 }

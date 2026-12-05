@@ -1,0 +1,656 @@
+package com.example.data.ai
+
+import android.graphics.Bitmap
+import android.util.Log
+import com.example.data.preferences.BusinessSettings
+import com.example.data.remote.CloudIngredient
+import com.example.domain.GasUsageMode
+import com.example.domain.MeasurementUnit
+import com.example.domain.PricingCalculator
+import com.example.domain.RecipeSection
+import com.example.viewmodel.PricedQuote
+import com.example.viewmodel.PricedRecipe
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+
+private const val TAG = "PrecificaAiService"
+private const val PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded"
+)
+
+data class ScannedReceiptIngredient(
+    val id: String,
+    val name: String,
+    val category: String,
+    val packageQuantity: Double,
+    val packageUnit: String,
+    val packagePrice: Double,
+    val selected: Boolean = true
+)
+
+data class ParsedRecipeIngredientDraft(
+    val id: String,
+    val matchedIngredientId: String?,
+    val suggestedName: String,
+    val suggestedCategory: String,
+    val section: RecipeSection,
+    val quantityUsed: Double,
+    val unitUsed: MeasurementUnit,
+    val estimatedPackageQuantity: Double,
+    val estimatedPackageUnit: MeasurementUnit,
+    val estimatedPackagePrice: Double,
+    val include: Boolean = true
+)
+
+data class ParsedRecipeDraft(
+    val productName: String,
+    val category: String,
+    val yieldQuantity: Double,
+    val yieldUnit: String,
+    val prepTimeMinutes: Int,
+    val gasUsageMode: GasUsageMode,
+    val ovenMinutes: Int,
+    val ovenTempCelsius: Int,
+    val stoveMinutes: Int,
+    val notes: String,
+    val ingredients: List<ParsedRecipeIngredientDraft>
+)
+
+data class AdvisorChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String
+)
+
+class PrecificaAiService {
+
+    private val receiptSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "items" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "name" to Schema.string(description = "Nome claro em português do insumo ou embalagem"),
+                            "category" to Schema.string(description = "Categoria mais próxima dentre as fornecidas"),
+                            "packageQuantity" to Schema.double(description = "Quantidade total da embalagem (ex: 395, 1, 200)"),
+                            "packageUnit" to Schema.enumeration(
+                                values = listOf("g", "kg", "ml", "L", "un"),
+                                description = "Unidade da embalagem"
+                            ),
+                            "packagePrice" to Schema.double(description = "Preço total pago pelo item em reais")
+                        )
+                    ),
+                    description = "Lista de insumos ou embalagens alimentícias identificados no cupom ou lista"
+                )
+            )
+        )
+    }
+
+    private val recipeSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "productName" to Schema.string(description = "Nome do produto de confeitaria"),
+                "category" to Schema.string(description = "Categoria mais próxima dentre as disponíveis"),
+                "yieldQuantity" to Schema.double(description = "Quantidade de rendimento do lote"),
+                "yieldUnit" to Schema.string(description = "Unidade do rendimento (ex: unidades, fatias, bolo, kg)"),
+                "prepTimeMinutes" to Schema.integer(description = "Tempo estimado de mão de obra em minutos"),
+                "gasUsageMode" to Schema.enumeration(
+                    values = listOf("OVEN", "STOVE", "BOTH"),
+                    description = "Equipamento a gás usado: OVEN (forno), STOVE (fogão) ou BOTH (ambos)"
+                ),
+                "ovenMinutes" to Schema.integer(description = "Minutos estimados de forno (0 se não usar forno)"),
+                "ovenTempCelsius" to Schema.integer(description = "Temperatura do forno em graus Celsius (padrão 180)"),
+                "stoveMinutes" to Schema.integer(description = "Minutos estimados de fogão (0 se não usar fogão)"),
+                "notes" to Schema.string(description = "Resumo curto do modo de preparo"),
+                "ingredients" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "matchedIngredientId" to Schema.string(
+                                description = "ID exato do insumo cadastrado se corresponder com segurança, ou string vazia",
+                                nullable = true
+                            ),
+                            "suggestedName" to Schema.string(description = "Nome limpo do ingrediente"),
+                            "suggestedCategory" to Schema.string(description = "Categoria mais adequada para o ingrediente"),
+                            "section" to Schema.enumeration(
+                                values = listOf("MASSA", "RECHEIO", "COBERTURA", "GERAL"),
+                                description = "Subdivisão da receita: MASSA, RECHEIO, COBERTURA ou GERAL"
+                            ),
+                            "quantityUsed" to Schema.double(description = "Quantidade usada na receita"),
+                            "unitUsed" to Schema.enumeration(
+                                values = listOf("g", "kg", "ml", "L", "un"),
+                                description = "Unidade da quantidade usada"
+                            ),
+                            "estimatedPackageQuantity" to Schema.double(description = "Tamanho comum da embalagem comercial para compra"),
+                            "estimatedPackageUnit" to Schema.enumeration(
+                                values = listOf("g", "kg", "ml", "L", "un"),
+                                description = "Unidade padrão da embalagem comercial"
+                            ),
+                            "estimatedPackagePrice" to Schema.double(description = "Estimativa média de preço da embalagem em reais se não existir no catálogo")
+                        ),
+                        optionalProperties = listOf("matchedIngredientId")
+                    ),
+                    description = "Ingredientes da receita separados por massa, recheio, cobertura ou geral"
+                )
+            )
+        )
+    }
+
+    private fun buildJsonConfig(schema: Schema, level: ThinkingLevel, maxTokens: Int = 8192) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = schema
+        maxOutputTokens = maxTokens
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private fun buildTextConfig(level: ThinkingLevel, maxTokens: Int = 4096) = generationConfig {
+        maxOutputTokens = maxTokens
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val receiptSystemInstruction by lazy {
+        content {
+            text(
+                """
+                Você é um especialista em compras e insumos de confeitaria no Brasil.
+                Ao analisar a foto de um cupom fiscal, nota de mercado ou lista de compras, extraia apenas ingredientes culinários e embalagens de confeitaria.
+                Ignore itens de limpeza/higiene pessoal e subtotais/impostos.
+                Expanda abreviações típicas de cupom fiscal brasileiro (ex: "LT COND" -> "Leite Condensado", "CR LEITE" -> "Creme de Leite", "CHOC PO" -> "Chocolate em Pó", "MARG" -> "Margarina", "FAR TRIGO" -> "Farinha de Trigo").
+                Se o cupom mostrar peso por kg (ex: 0,450 kg x R$ 30,00 = R$ 13,50), informe packageQuantity=450 e packageUnit="g" (ou 0.45 e "kg") e packagePrice=13.50.
+                Se não houver peso claro na descrição, use packageQuantity=1, packageUnit="un" e o preço pago.
+                """.trimIndent()
+            )
+        }
+    }
+
+    private val primaryReceiptModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = buildJsonConfig(receiptSchema, ThinkingLevel.LOW),
+            systemInstruction = receiptSystemInstruction
+        )
+    }
+
+    private val fallbackReceiptModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = buildJsonConfig(receiptSchema, ThinkingLevel.MINIMAL),
+            systemInstruction = receiptSystemInstruction
+        )
+    }
+
+    private val recipeSystemInstruction by lazy {
+        content {
+            text(
+                """
+                Você é um chef confeiteiro especialista em fichas técnicas no Brasil.
+                Converta textos ou fotos de receitas para uma ficha técnica estruturada de precificação:
+                - Classifique cada ingrediente em MASSA, RECHEIO, COBERTURA ou GERAL conforme a receita.
+                - Converta medidas caseiras para gramas (g), mililitros (ml) ou unidades (un) de forma realista para confeitaria brasileira (ex: 1 xícara de farinha = 120g, 1 xícara de açúcar = 180g, 1 colher de sopa de manteiga = 15g, 1 lata de leite condensado = 395g, 1 caixa de creme de leite = 200g, ovos sempre em "un").
+                - Separe tempo de forno (ovenMinutes, ex: assar massa) e tempo de fogão (stoveMinutes, ex: ponto de brigadeiro/recheio/cobertura) e escolha gasUsageMode adequadamente (OVEN, STOVE ou BOTH).
+                - Quando o ingrediente corresponder claramente a um insumo do catálogo fornecido, preencha matchedIngredientId com o ID exato e use uma unitUsed compatível com o insumo (g/kg para massa, ml/L para volume, un para unidade).
+                """.trimIndent()
+            )
+        }
+    }
+
+    private val primaryRecipeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = buildJsonConfig(recipeSchema, ThinkingLevel.LOW),
+            systemInstruction = recipeSystemInstruction
+        )
+    }
+
+    private val fallbackRecipeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = buildJsonConfig(recipeSchema, ThinkingLevel.MINIMAL),
+            systemInstruction = recipeSystemInstruction
+        )
+    }
+
+    private val advisorSystemInstruction by lazy {
+        content {
+            text(
+                """
+                Você é o Consultor Financeiro e de Precificação do app PrecificaDoce, especializado em confeitaria artesanal brasileira.
+                Responda sempre em português do Brasil, de forma prática, objetiva e fácil de ler no celular (use parágrafos curtos e marcadores simples).
+                Use EXCLUSIVAMENTE os dados reais dos produtos, custos, margens e ajustes fornecidos no contexto para fazer contas precisas.
+                Lembre que no PrecificaDoce:
+                - Preço final com taxa de maquininha/app usa divisão por (1 - taxa%), preservando o lucro desejado.
+                - Margem real sobre venda = Lucro líquido / Preço de venda final.
+                - Gás é calculado separando forno (temperatura °C) e fogão.
+                Quando sugerir ajustes, dê valores concretos em R$ e % baseados nos produtos do usuário.
+                """.trimIndent()
+            )
+        }
+    }
+
+    private val primaryAdvisorModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = buildTextConfig(ThinkingLevel.LOW, maxTokens = 4096),
+            systemInstruction = advisorSystemInstruction
+        )
+    }
+
+    private val fallbackAdvisorModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = buildTextConfig(ThinkingLevel.MINIMAL, maxTokens = 4096),
+            systemInstruction = advisorSystemInstruction
+        )
+    }
+
+    private val quoteSystemInstruction by lazy {
+        content {
+            text(
+                """
+                Você escreve mensagens de orçamento para WhatsApp em português do Brasil para confeitarias artesanais.
+                NUNCA inclua custos internos, lucro ou margem na mensagem ao cliente — mostre apenas os produtos, quantidades, taxa de entrega/desconto se houver, valor total ao cliente, data de entrega e uma chamada educada para confirmação.
+                Formate de forma limpa e pronta para copiar e enviar no WhatsApp (pode usar negrito com *asteriscos* e poucos emojis adequados de confeitaria).
+                """.trimIndent()
+            )
+        }
+    }
+
+    private val primaryQuoteModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = buildTextConfig(ThinkingLevel.LOW, maxTokens = 2048),
+            systemInstruction = quoteSystemInstruction
+        )
+    }
+
+    private val fallbackQuoteModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = buildTextConfig(ThinkingLevel.MINIMAL, maxTokens = 2048),
+            systemInstruction = quoteSystemInstruction
+        )
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary model hit transient error; falling back", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    suspend fun parseReceiptFromImage(
+        bitmap: Bitmap,
+        extraNote: String,
+        ingredientCategories: List<String>
+    ): List<ScannedReceiptIngredient> {
+        val allowedCategories = ingredientCategories.ifEmpty { listOf("Outros") }
+        val prompt = content {
+            image(bitmap)
+            text(
+                buildString {
+                    appendLine("Analise a imagem do cupom fiscal ou lista de compras e extraia todos os insumos/embalagens de confeitaria.")
+                    appendLine("Use preferencialmente estas categorias: ${allowedCategories.joinToString(", ")}.")
+                    if (extraNote.isNotBlank()) {
+                        appendLine("Observação do usuário: $extraNote")
+                    }
+                }
+            )
+        }
+
+        val jsonString = runWithFallback(primaryReceiptModel, fallbackReceiptModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+
+        if (jsonString.isBlank()) {
+            error("A IA retornou uma resposta vazia ao ler a imagem.")
+        }
+
+        val root = JSONObject(jsonString)
+        val array = root.optJSONArray("items") ?: return emptyList()
+        val parsed = mutableListOf<ScannedReceiptIngredient>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val name = obj.optString("name").trim()
+            if (name.isBlank()) continue
+            val rawCat = obj.optString("category").trim()
+            val resolvedCat = allowedCategories.firstOrNull { it.equals(rawCat, ignoreCase = true) }
+                ?: rawCat.ifBlank { allowedCategories.last() }
+            val qty = obj.optDouble("packageQuantity", 1.0).let { if (it <= 0.0 || it.isNaN()) 1.0 else it }
+            val unit = MeasurementUnit.fromSymbol(obj.optString("packageUnit", "un")).symbol
+            val price = obj.optDouble("packagePrice", 0.0).let { if (it < 0.0 || it.isNaN()) 0.0 else it }
+            parsed.add(
+                ScannedReceiptIngredient(
+                    id = "scan_${i}_${name.hashCode()}",
+                    name = name,
+                    category = resolvedCat,
+                    packageQuantity = qty,
+                    packageUnit = unit,
+                    packagePrice = price,
+                    selected = true
+                )
+            )
+        }
+        return parsed
+    }
+
+    suspend fun parseRecipeDraft(
+        recipeText: String,
+        recipeImage: Bitmap?,
+        catalogIngredients: List<CloudIngredient>,
+        productCategories: List<String>,
+        ingredientCategories: List<String>
+    ): ParsedRecipeDraft {
+        val allowedProdCats = productCategories.ifEmpty { listOf("Brigadeiros", "Bolos") }
+        val allowedIngCats = ingredientCategories.ifEmpty { listOf("Outros") }
+        val catalogLines = if (catalogIngredients.isEmpty()) {
+            "Catálogo atual vazio."
+        } else {
+            catalogIngredients.take(120).joinToString("\n") { ing ->
+                "- id=\"${ing.id}\" | nome=\"${ing.name}\" | emb=${PricingCalculator.formatQuantity(ing.packageQuantity)} ${ing.packageUnit} | preco=${PricingCalculator.formatBrl(ing.packagePrice)}"
+            }
+        }
+
+        val prompt = content {
+            if (recipeImage != null) {
+                image(recipeImage)
+            }
+            text(
+                buildString {
+                    appendLine("Converta a receita abaixo em uma ficha técnica completa para o PrecificaDoce.")
+                    appendLine("Categorias de produto disponíveis: ${allowedProdCats.joinToString(", ")}.")
+                    appendLine("Categorias de insumo disponíveis: ${allowedIngCats.joinToString(", ")}.")
+                    appendLine()
+                    appendLine("Catálogo de insumos já cadastrados:")
+                    appendLine(catalogLines)
+                    if (recipeText.isNotBlank()) {
+                        appendLine()
+                        appendLine("Texto da receita:")
+                        appendLine(recipeText.trim())
+                    }
+                }
+            )
+        }
+
+        val jsonString = runWithFallback(primaryRecipeModel, fallbackRecipeModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+
+        if (jsonString.isBlank()) {
+            error("A IA retornou uma resposta vazia ao montar a ficha técnica.")
+        }
+
+        val root = JSONObject(jsonString)
+        val rawCat = root.optString("category").trim()
+        val resolvedProdCat = allowedProdCats.firstOrNull { it.equals(rawCat, ignoreCase = true) }
+            ?: allowedProdCats.first()
+
+        val catalogById = catalogIngredients.associateBy { it.id }
+        val array = root.optJSONArray("ingredients")
+        val items = mutableListOf<ParsedRecipeIngredientDraft>()
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val suggestedName = obj.optString("suggestedName").trim()
+                if (suggestedName.isBlank()) continue
+
+                val rawMatchedId = obj.optString("matchedIngredientId").trim()
+                    .takeIf { it.isNotBlank() && it != "null" }
+                val matched = rawMatchedId?.let { catalogById[it] }
+                    ?: catalogIngredients.firstOrNull {
+                        it.name.equals(suggestedName, ignoreCase = true)
+                    }
+
+                val section = RecipeSection.fromCode(obj.optString("section", "GERAL"))
+                val qtyUsed = obj.optDouble("quantityUsed", 100.0).let { if (it <= 0.0 || it.isNaN()) 100.0 else it }
+                var unitUsed = MeasurementUnit.fromSymbol(obj.optString("unitUsed", "g"))
+
+                if (matched != null) {
+                    val packUnit = MeasurementUnit.fromSymbol(matched.packageUnit)
+                    if (!unitUsed.isCompatibleWith(packUnit)) {
+                        unitUsed = when (packUnit) {
+                            MeasurementUnit.KILOGRAMS -> MeasurementUnit.GRAMS
+                            MeasurementUnit.LITERS -> MeasurementUnit.MILLILITERS
+                            else -> packUnit
+                        }
+                    }
+                }
+
+                val rawIngCat = obj.optString("suggestedCategory").trim()
+                val resolvedIngCat = allowedIngCats.firstOrNull { it.equals(rawIngCat, ignoreCase = true) }
+                    ?: allowedIngCats.last()
+
+                val estPackUnit = MeasurementUnit.fromSymbol(obj.optString("estimatedPackageUnit", unitUsed.symbol))
+                val estPackQty = obj.optDouble("estimatedPackageQuantity", 1000.0)
+                    .let { if (it <= 0.0 || it.isNaN()) 100.0 else it }
+                val estPackPrice = obj.optDouble("estimatedPackagePrice", 10.0)
+                    .let { if (it <= 0.0 || it.isNaN()) 10.0 else it }
+
+                items.add(
+                    ParsedRecipeIngredientDraft(
+                        id = "draft_ai_${i}_${suggestedName.hashCode()}",
+                        matchedIngredientId = matched?.id,
+                        suggestedName = matched?.name ?: suggestedName,
+                        suggestedCategory = matched?.category ?: resolvedIngCat,
+                        section = section,
+                        quantityUsed = qtyUsed,
+                        unitUsed = unitUsed,
+                        estimatedPackageQuantity = matched?.packageQuantity ?: estPackQty,
+                        estimatedPackageUnit = matched?.let { MeasurementUnit.fromSymbol(it.packageUnit) } ?: estPackUnit,
+                        estimatedPackagePrice = matched?.packagePrice ?: estPackPrice,
+                        include = true
+                    )
+                )
+            }
+        }
+
+        val ovenMinutes = root.optInt("ovenMinutes", 0).coerceAtLeast(0)
+        val stoveMinutes = root.optInt("stoveMinutes", 0).coerceAtLeast(0)
+        val mode = GasUsageMode.fromCode(root.optString("gasUsageMode", "OVEN"))
+
+        return ParsedRecipeDraft(
+            productName = root.optString("productName").trim().ifBlank { "Novo Produto" },
+            category = resolvedProdCat,
+            yieldQuantity = root.optDouble("yieldQuantity", 1.0).coerceAtLeast(1.0),
+            yieldUnit = root.optString("yieldUnit", "unidades").trim().ifBlank { "unidades" },
+            prepTimeMinutes = root.optInt("prepTimeMinutes", 40).coerceAtLeast(0),
+            gasUsageMode = mode,
+            ovenMinutes = ovenMinutes,
+            ovenTempCelsius = root.optInt("ovenTempCelsius", 180).coerceIn(100, 320),
+            stoveMinutes = stoveMinutes,
+            notes = root.optString("notes").trim(),
+            ingredients = items
+        )
+    }
+
+    suspend fun streamAdvisorReply(
+        history: List<AdvisorChatMessage>,
+        userQuestion: String,
+        settings: BusinessSettings,
+        recipes: List<PricedRecipe>,
+        quotes: List<PricedQuote>,
+        onPartial: (String) -> Unit
+    ): String {
+        val contextSummary = buildBusinessContextPrompt(settings, recipes, quotes)
+        val sdkHistory = mutableListOf<Content>(
+            content("user") { text("Contexto atual da minha confeitaria:\n$contextSummary") },
+            content("model") { text("Entendido! Já estou com os custos, margens e fichas técnicas da sua confeitaria em mãos. Como posso ajudar?") }
+        )
+        history.takeLast(8).forEach { msg ->
+            if (msg.text.isNotBlank()) {
+                sdkHistory.add(
+                    content(if (msg.isUser) "user" else "model") {
+                        text(msg.text)
+                    }
+                )
+            }
+        }
+
+        val fullText = runWithFallback(primaryAdvisorModel, fallbackAdvisorModel) { model ->
+            val chat = model.startChat(history = sdkHistory)
+            val buffer = StringBuilder()
+            chat.sendMessageStream(userQuestion).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                    onPartial(buffer.toString())
+                }
+            }
+            buffer.toString()
+        }
+
+        if (fullText.isBlank()) {
+            error("A IA retornou uma resposta vazia.")
+        }
+        return fullText
+    }
+
+    suspend fun streamWhatsAppQuoteMessage(
+        pricedQuote: PricedQuote,
+        businessName: String,
+        tone: String,
+        onPartial: (String) -> Unit
+    ): String {
+        val q = pricedQuote.quote
+        val prompt = buildString {
+            appendLine("Escreva uma mensagem de orçamento pronta para enviar no WhatsApp.")
+            appendLine("Tom desejado: $tone.")
+            appendLine("Confeitaria: ${businessName.ifBlank { "Nossa Confeitaria" }}")
+            appendLine("Cliente: ${q.customerName}")
+            if (q.eventDateText.isNotBlank()) {
+                appendLine("Data/Hora da entrega: ${q.eventDateText}")
+            }
+            appendLine("Itens do pedido:")
+            pricedQuote.items.forEach { item ->
+                val lineTotal = item.unitPrice * item.quantity
+                appendLine("- ${item.quantity}x ${item.itemName}: ${PricingCalculator.formatBrl(item.unitPrice)}/un (Total ${PricingCalculator.formatBrl(lineTotal)})")
+            }
+            appendLine("Subtotal: ${PricingCalculator.formatBrl(pricedQuote.subtotalPrice)}")
+            if (q.deliveryFee > 0.0) {
+                appendLine("Taxa de entrega: ${PricingCalculator.formatBrl(q.deliveryFee)}")
+            }
+            if (q.discountAmount > 0.0) {
+                appendLine("Desconto especial: -${PricingCalculator.formatBrl(q.discountAmount)}")
+            }
+            appendLine("Valor total para o cliente: ${PricingCalculator.formatBrl(pricedQuote.totalPrice)}")
+            if (q.notes.isNotBlank()) {
+                appendLine("Observações: ${q.notes}")
+            }
+        }
+
+        val fullText = runWithFallback(primaryQuoteModel, fallbackQuoteModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                    onPartial(buffer.toString())
+                }
+            }
+            buffer.toString()
+        }
+
+        if (fullText.isBlank()) {
+            error("A IA não gerou texto para o orçamento.")
+        }
+        return fullText
+    }
+
+    private fun buildBusinessContextPrompt(
+        settings: BusinessSettings,
+        recipes: List<PricedRecipe>,
+        quotes: List<PricedQuote>
+    ): String {
+        return buildString {
+            appendLine("Negócio: ${settings.businessName}")
+            appendLine("Hora de produção: ${PricingCalculator.formatBrl(settings.hourlyRate)}/h")
+            appendLine("Botijão: ${settings.gasCylinderType.label} a ${PricingCalculator.formatBrl(settings.gasCylinderPrice)}")
+            appendLine("Padrões: Indiretos ${PricingCalculator.formatPercent(settings.defaultOverheadPercent)}, Markup ${PricingCalculator.formatPercent(settings.defaultProfitMarkupPercent)}, Taxa cartão ${PricingCalculator.formatPercent(settings.defaultCardFeePercent)}")
+            appendLine("Total de produtos: ${recipes.size} | Orçamentos salvos: ${quotes.size}")
+            if (recipes.isNotEmpty()) {
+                appendLine("Produtos cadastrados:")
+                recipes.take(30).forEach { pr ->
+                    val b = pr.breakdown
+                    appendLine(
+                        "- ${pr.recipe.name} (${pr.recipe.category}): rend=${PricingCalculator.formatYieldDisplay(b.yieldQuantity, b.yieldUnit)}, " +
+                            "custoUn=${PricingCalculator.formatBrl(b.unitCost)}, vendaUn=${PricingCalculator.formatBrl(b.suggestedUnitPrice)}, " +
+                            "lucroUn=${PricingCalculator.formatBrl(b.profitPerUnit)}, margemReal=${PricingCalculator.formatPercent(b.realMarginOnSalePercent)}, " +
+                            "insumos=${PricingCalculator.formatBrl(b.ingredientsCost)}, gas=${PricingCalculator.formatBrl(b.gasCost)}, " +
+                            "maoObra=${PricingCalculator.formatBrl(b.laborCost)}, taxa=${PricingCalculator.formatPercent(pr.recipe.cardFeePercent)}, " +
+                            "perda=${PricingCalculator.formatPercent(b.wastePercent)}"
+                    )
+                }
+            }
+        }
+    }
+}

@@ -1,10 +1,17 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.ai.AdvisorChatMessage
+import com.example.data.ai.ParsedRecipeDraft
+import com.example.data.ai.ParsedRecipeIngredientDraft
+import com.example.data.ai.PrecificaAiService
+import com.example.data.ai.ScannedReceiptIngredient
 import com.example.data.local.PrecificaDoceDatabase
 import com.example.data.preferences.BusinessSettings
 import com.example.data.preferences.BusinessSettingsRepository
@@ -29,6 +36,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +48,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class PricedRecipe(
     val recipe: CloudRecipe,
@@ -76,6 +85,39 @@ data class PrecificaUiState(
     val syncError: String? = null
 )
 
+sealed interface ReceiptScanUiState {
+    data object Idle : ReceiptScanUiState
+    data object Loading : ReceiptScanUiState
+    data class Ready(val items: List<ScannedReceiptIngredient>) : ReceiptScanUiState
+    data object Saving : ReceiptScanUiState
+    data class Error(val message: String) : ReceiptScanUiState
+}
+
+sealed interface RecipeAiUiState {
+    data object Idle : RecipeAiUiState
+    data object Loading : RecipeAiUiState
+    data class Ready(val draft: ParsedRecipeDraft) : RecipeAiUiState
+    data class Applying(val draft: ParsedRecipeDraft) : RecipeAiUiState
+    data class Error(val message: String) : RecipeAiUiState
+}
+
+data class AdvisorUiState(
+    val messages: List<AdvisorChatMessage> = emptyList(),
+    val streamingText: String? = null,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
+sealed interface QuoteWhatsAppUiState {
+    data object Idle : QuoteWhatsAppUiState
+    data object Loading : QuoteWhatsAppUiState
+    data class Streaming(val text: String) : QuoteWhatsAppUiState
+    data class Success(val text: String) : QuoteWhatsAppUiState
+    data class Error(val message: String) : QuoteWhatsAppUiState
+}
+
+private const val AI_TAG = "PrecificaAiVM"
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrecificaViewModel(
     private val currentUserId: String,
@@ -83,11 +125,24 @@ class PrecificaViewModel(
     private val userName: String?,
     private val cloudRepository: FirestorePrecificaRepository,
     private val settingsRepository: BusinessSettingsRepository,
-    private val localDatabase: PrecificaDoceDatabase
+    private val localDatabase: PrecificaDoceDatabase,
+    private val aiService: PrecificaAiService = PrecificaAiService()
 ) : ViewModel() {
 
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _receiptScanState = MutableStateFlow<ReceiptScanUiState>(ReceiptScanUiState.Idle)
+    val receiptScanState: StateFlow<ReceiptScanUiState> = _receiptScanState.asStateFlow()
+
+    private val _recipeAiState = MutableStateFlow<RecipeAiUiState>(RecipeAiUiState.Idle)
+    val recipeAiState: StateFlow<RecipeAiUiState> = _recipeAiState.asStateFlow()
+
+    private val _advisorState = MutableStateFlow(AdvisorUiState())
+    val advisorState: StateFlow<AdvisorUiState> = _advisorState.asStateFlow()
+
+    private val _quoteWhatsAppState = MutableStateFlow<QuoteWhatsAppUiState>(QuoteWhatsAppUiState.Idle)
+    val quoteWhatsAppState: StateFlow<QuoteWhatsAppUiState> = _quoteWhatsAppState.asStateFlow()
 
     private val _syncError = MutableStateFlow<String?>(null)
     private val _isSharingBusy = MutableStateFlow(false)
@@ -852,6 +907,268 @@ class PrecificaViewModel(
                     }
             } finally {
                 _isSharingBusy.value = false
+            }
+        }
+    }
+
+    // --- AI Features ---
+
+    fun resetReceiptScan() {
+        _receiptScanState.value = ReceiptScanUiState.Idle
+    }
+
+    fun scanReceiptImage(bitmap: Bitmap, extraNote: String = "") {
+        viewModelScope.launch {
+            _receiptScanState.value = ReceiptScanUiState.Loading
+            try {
+                val items = aiService.parseReceiptFromImage(
+                    bitmap = bitmap,
+                    extraNote = extraNote,
+                    ingredientCategories = uiState.value.settings.ingredientCategories
+                )
+                if (items.isEmpty()) {
+                    _receiptScanState.value = ReceiptScanUiState.Error(
+                        "Nenhum insumo de confeitaria foi encontrado nesta imagem. Tente uma foto mais nítida."
+                    )
+                } else {
+                    _receiptScanState.value = ReceiptScanUiState.Ready(items)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_TAG, "Receipt scan timed out", e)
+                _receiptScanState.value = ReceiptScanUiState.Error(
+                    "A leitura do cupom demorou muito e expirou. Tente novamente."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_TAG, "Receipt scan failed", e)
+                _receiptScanState.value = ReceiptScanUiState.Error(
+                    e.localizedMessage ?: "Não foi possível ler o cupom com a IA."
+                )
+            }
+        }
+    }
+
+    fun saveScannedIngredients(
+        items: List<ScannedReceiptIngredient>,
+        onCompleted: () -> Unit = {}
+    ) {
+        val selected = items.filter { it.selected && it.name.isNotBlank() }
+        if (selected.isEmpty()) return
+        val ownerId = targetBakeryOwnerId()
+        viewModelScope.launch {
+            _receiptScanState.value = ReceiptScanUiState.Saving
+            var savedCount = 0
+            var lastError: Throwable? = null
+            for (item in selected) {
+                val result = cloudRepository.saveIngredient(
+                    userId = ownerId,
+                    ingredient = CloudIngredient(
+                        id = "",
+                        userId = ownerId,
+                        name = item.name.trim(),
+                        category = item.category,
+                        packageQuantity = item.packageQuantity.coerceAtLeast(0.01),
+                        packageUnit = item.packageUnit,
+                        packagePrice = item.packagePrice.coerceAtLeast(0.0)
+                    )
+                )
+                if (result.isSuccess) {
+                    savedCount++
+                } else {
+                    lastError = result.exceptionOrNull()
+                }
+            }
+            if (savedCount > 0) {
+                _feedbackMessage.value = "$savedCount insumo(s) importado(s) com sucesso!"
+                _receiptScanState.value = ReceiptScanUiState.Idle
+                onCompleted()
+            } else {
+                _receiptScanState.value = ReceiptScanUiState.Error(
+                    lastError?.localizedMessage ?: "Não foi possível salvar os insumos."
+                )
+            }
+        }
+    }
+
+    fun resetRecipeAiParse() {
+        _recipeAiState.value = RecipeAiUiState.Idle
+    }
+
+    fun parseRecipeWithAi(recipeText: String, recipeImage: Bitmap?) {
+        if (recipeText.isBlank() && recipeImage == null) {
+            _recipeAiState.value = RecipeAiUiState.Error("Cole o texto da receita ou escolha uma imagem.")
+            return
+        }
+        viewModelScope.launch {
+            _recipeAiState.value = RecipeAiUiState.Loading
+            try {
+                val state = uiState.value
+                val draft = aiService.parseRecipeDraft(
+                    recipeText = recipeText,
+                    recipeImage = recipeImage,
+                    catalogIngredients = state.ingredients,
+                    productCategories = state.settings.productCategories,
+                    ingredientCategories = state.settings.ingredientCategories
+                )
+                _recipeAiState.value = RecipeAiUiState.Ready(draft)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_TAG, "Recipe AI parse timed out", e)
+                _recipeAiState.value = RecipeAiUiState.Error(
+                    "A montagem da receita demorou muito e expirou. Tente novamente."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_TAG, "Recipe AI parse failed", e)
+                _recipeAiState.value = RecipeAiUiState.Error(
+                    e.localizedMessage ?: "Não foi possível interpretar a receita com a IA."
+                )
+            }
+        }
+    }
+
+    fun applyAiRecipeDraft(
+        draft: ParsedRecipeDraft,
+        selectedItems: List<ParsedRecipeIngredientDraft>,
+        onApplied: (ParsedRecipeDraft, List<Pair<ParsedRecipeIngredientDraft, CloudIngredient>>) -> Unit
+    ) {
+        val ownerId = targetBakeryOwnerId()
+        viewModelScope.launch {
+            _recipeAiState.value = RecipeAiUiState.Applying(draft)
+            try {
+                val existingById = uiState.value.ingredients.associateBy { it.id }
+                val resolved = mutableListOf<Pair<ParsedRecipeIngredientDraft, CloudIngredient>>()
+
+                for (item in selectedItems.filter { it.include }) {
+                    val existing = item.matchedIngredientId?.let { existingById[it] }
+                    if (existing != null) {
+                        resolved.add(item to existing)
+                    } else {
+                        val candidate = CloudIngredient(
+                            id = "",
+                            userId = ownerId,
+                            name = item.suggestedName.trim().ifBlank { "Insumo" },
+                            category = item.suggestedCategory,
+                            packageQuantity = item.estimatedPackageQuantity.coerceAtLeast(0.01),
+                            packageUnit = item.estimatedPackageUnit.symbol,
+                            packagePrice = item.estimatedPackagePrice.coerceAtLeast(0.0)
+                        )
+                        val saveRes = cloudRepository.saveIngredient(ownerId, candidate)
+                        val newId = saveRes.getOrElse { throw it }
+                        resolved.add(item to candidate.copy(id = newId))
+                    }
+                }
+
+                _recipeAiState.value = RecipeAiUiState.Idle
+                _feedbackMessage.value = "Ficha técnica preenchida com IA!"
+                onApplied(draft, resolved)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_TAG, "Applying AI recipe draft failed", e)
+                _recipeAiState.value = RecipeAiUiState.Error(
+                    e.localizedMessage ?: "Erro ao cadastrar os novos insumos da receita."
+                )
+            }
+        }
+    }
+
+    fun sendAdvisorQuestion(question: String) {
+        val clean = question.trim()
+        if (clean.isEmpty() || _advisorState.value.isLoading) return
+
+        val previousHistory = _advisorState.value.messages
+        val userMsg = AdvisorChatMessage(
+            id = "u_${UUID.randomUUID()}",
+            isUser = true,
+            text = clean
+        )
+        _advisorState.value = _advisorState.value.copy(
+            messages = previousHistory + userMsg,
+            streamingText = null,
+            isLoading = true,
+            errorMessage = null
+        )
+
+        viewModelScope.launch {
+            try {
+                val state = uiState.value
+                val replyText = aiService.streamAdvisorReply(
+                    history = previousHistory,
+                    userQuestion = clean,
+                    settings = state.settings,
+                    recipes = state.recipes,
+                    quotes = state.quotes
+                ) { partial ->
+                    _advisorState.value = _advisorState.value.copy(
+                        streamingText = partial,
+                        isLoading = true
+                    )
+                }
+                val modelMsg = AdvisorChatMessage(
+                    id = "m_${UUID.randomUUID()}",
+                    isUser = false,
+                    text = replyText
+                )
+                _advisorState.value = _advisorState.value.copy(
+                    messages = _advisorState.value.messages + modelMsg,
+                    streamingText = null,
+                    isLoading = false,
+                    errorMessage = null
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_TAG, "Advisor chat timed out", e)
+                _advisorState.value = _advisorState.value.copy(
+                    streamingText = null,
+                    isLoading = false,
+                    errorMessage = "O consultor demorou para responder. Tente novamente."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_TAG, "Advisor chat failed", e)
+                _advisorState.value = _advisorState.value.copy(
+                    streamingText = null,
+                    isLoading = false,
+                    errorMessage = e.localizedMessage ?: "Erro ao consultar a IA."
+                )
+            }
+        }
+    }
+
+    fun clearAdvisorChat() {
+        _advisorState.value = AdvisorUiState()
+    }
+
+    fun resetQuoteWhatsAppMessage() {
+        _quoteWhatsAppState.value = QuoteWhatsAppUiState.Idle
+    }
+
+    fun generateQuoteWhatsAppMessage(quote: PricedQuote, tone: String = "Simpático") {
+        viewModelScope.launch {
+            _quoteWhatsAppState.value = QuoteWhatsAppUiState.Loading
+            try {
+                val text = aiService.streamWhatsAppQuoteMessage(
+                    pricedQuote = quote,
+                    businessName = uiState.value.settings.businessName,
+                    tone = tone
+                ) { partial ->
+                    _quoteWhatsAppState.value = QuoteWhatsAppUiState.Streaming(partial)
+                }
+                _quoteWhatsAppState.value = QuoteWhatsAppUiState.Success(text)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_TAG, "Quote WhatsApp generation timed out", e)
+                _quoteWhatsAppState.value = QuoteWhatsAppUiState.Error(
+                    "A geração da mensagem demorou muito e expirou. Tente novamente."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_TAG, "Quote WhatsApp generation failed", e)
+                _quoteWhatsAppState.value = QuoteWhatsAppUiState.Error(
+                    e.localizedMessage ?: "Não foi possível gerar a mensagem."
+                )
             }
         }
     }

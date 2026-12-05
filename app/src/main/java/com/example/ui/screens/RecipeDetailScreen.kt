@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -70,6 +71,7 @@ fun RecipeDetailScreen(
     onPhotoChanged: (String?) -> Unit,
     onDelete: (String) -> Unit,
     onCreateQuoteFromProduct: (String, CloudQuoteItem) -> Unit,
+    onOpenAiAdvisor: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -122,6 +124,16 @@ fun RecipeDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            onOpenAiAdvisor(
+                                "Analise o custo (${PricingCalculator.formatBrl(b.unitCost)}), a margem sobre a venda (${PricingCalculator.formatPercent(b.realMarginOnSalePercent)}) e o preço sugerido (${PricingCalculator.formatBrl(b.suggestedUnitPrice)}) do produto '${recipe.name}' e dê sugestões práticas de melhoria."
+                            )
+                        },
+                        modifier = Modifier.testTag("detail_ai_advisor_button")
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = "Analisar produto com IA")
+                    }
                     IconButton(
                         onClick = {
                             MediaAndPrintHelper.printProductSheet(

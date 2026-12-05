@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -69,6 +72,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.ai.ParsedRecipeDraft
+import com.example.data.ai.ParsedRecipeIngredientDraft
 import com.example.data.preferences.BusinessSettings
 import com.example.data.remote.CloudIngredient
 import com.example.data.remote.CloudRecipe
@@ -83,9 +88,11 @@ import com.example.ui.components.GasCalculationEditorCard
 import com.example.ui.components.ManageCategoriesDialog
 import com.example.ui.components.MoneyText
 import com.example.ui.components.ProductPhotoPickerSection
+import com.example.ui.components.RecipeAiImportDialog
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.util.MediaAndPrintHelper
 import com.example.viewmodel.PricedRecipe
+import com.example.viewmodel.RecipeAiUiState
 import kotlin.math.roundToInt
 
 private sealed class DraftItem {
@@ -114,6 +121,14 @@ fun RecipeEditorScreen(
     allIngredients: List<CloudIngredient>,
     allProducts: List<PricedRecipe>,
     settings: BusinessSettings,
+    recipeAiState: RecipeAiUiState = RecipeAiUiState.Idle,
+    onAnalyzeRecipeWithAi: (String, Bitmap?) -> Unit = { _, _ -> },
+    onApplyRecipeAiDraft: (
+        ParsedRecipeDraft,
+        List<ParsedRecipeIngredientDraft>,
+        (ParsedRecipeDraft, List<Pair<ParsedRecipeIngredientDraft, CloudIngredient>>) -> Unit
+    ) -> Unit = { _, _, _ -> },
+    onResetRecipeAi: () -> Unit = {},
     onSave: (CloudRecipe, List<CloudRecipeItem>, GasCylinderType, Double, Double) -> Unit,
     onSaveIngredient: (String, String, String, Double, String, Double) -> Unit,
     onAddProductCategory: (String) -> Unit,
@@ -253,6 +268,7 @@ fun RecipeEditorScreen(
     }
 
     var showItemPicker by remember { mutableStateOf(false) }
+    var showRecipeAiDialog by remember { mutableStateOf(false) }
     var pickerInitialSection by remember { mutableStateOf(RecipeSection.MASSA) }
     var reopenPickerAfterQuickCreate by remember { mutableStateOf(false) }
     var pendingCreatedIngredientName by remember { mutableStateOf<String?>(null) }
@@ -515,6 +531,23 @@ fun RecipeEditorScreen(
                     photoPath = photoPath,
                     onPhotoChanged = { photoPath = it }
                 )
+            }
+
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        onResetRecipeAi()
+                        showRecipeAiDialog = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("editor_ai_import_btn")
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Montar Ficha Técnica com IA (Texto ou Foto)")
+                }
             }
 
             item {
@@ -1238,6 +1271,58 @@ fun RecipeEditorScreen(
             onRenameCategory = onRenameIngredientCategory,
             onDeleteCategory = onDeleteIngredientCategory,
             onDismiss = { showIngredientCategoryManager = false }
+        )
+    }
+
+    if (showRecipeAiDialog) {
+        RecipeAiImportDialog(
+            state = recipeAiState,
+            catalogIngredients = allIngredients,
+            onAnalyze = onAnalyzeRecipeWithAi,
+            onApplyDraft = { draft, selectedItems ->
+                onApplyRecipeAiDraft(draft, selectedItems) { parsed, resolvedItems ->
+                    if (name.isBlank() || existingRecipe == null) {
+                        name = parsed.productName
+                    }
+                    category = parsed.category
+                    yieldQuantityText = PricingCalculator.formatQuantity(parsed.yieldQuantity)
+                    yieldUnit = parsed.yieldUnit
+                    prepMinutesText = parsed.prepTimeMinutes.toString()
+                    gasUsageMode = parsed.gasUsageMode
+                    gasMinutesText = parsed.ovenMinutes.toString()
+                    ovenTempText = parsed.ovenTempCelsius.toString()
+                    stoveMinutesText = parsed.stoveMinutes.toString()
+                    if (parsed.notes.isNotBlank()) {
+                        notes = parsed.notes
+                    }
+                    draftLines.clear()
+                    resolvedItems.forEach { (itemDraft, cloudIngredient) ->
+                        val packUnit = MeasurementUnit.fromSymbol(cloudIngredient.packageUnit)
+                        val safeUnit = if (itemDraft.unitUsed.isCompatibleWith(packUnit)) {
+                            itemDraft.unitUsed
+                        } else {
+                            when (packUnit) {
+                                MeasurementUnit.KILOGRAMS -> MeasurementUnit.GRAMS
+                                MeasurementUnit.LITERS -> MeasurementUnit.MILLILITERS
+                                else -> packUnit
+                            }
+                        }
+                        draftLines.add(
+                            DraftItem.IngredientItem(
+                                ingredient = cloudIngredient,
+                                quantityUsed = itemDraft.quantityUsed,
+                                unitUsed = safeUnit,
+                                section = itemDraft.section
+                            )
+                        )
+                    }
+                    showRecipeAiDialog = false
+                }
+            },
+            onDismiss = {
+                onResetRecipeAi()
+                showRecipeAiDialog = false
+            }
         )
     }
 }

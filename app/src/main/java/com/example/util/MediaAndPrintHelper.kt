@@ -55,6 +55,39 @@ object MediaAndPrintHelper {
         }.getOrNull()
     }
 
+    fun decodeBitmapFromUriForAi(context: Context, sourceUri: Uri, maxDim: Int = 1280): Bitmap? {
+        return runCatching {
+            val input = context.contentResolver.openInputStream(sourceUri) ?: return null
+            val original = input.use { BitmapFactory.decodeStream(it) } ?: return null
+            scaleBitmapForAi(original, maxDim)
+        }.getOrNull()
+    }
+
+    fun decodeBitmapFromFileForAi(sourceFile: File, maxDim: Int = 1280): Bitmap? {
+        return runCatching {
+            val original = BitmapFactory.decodeFile(sourceFile.absolutePath) ?: return null
+            sourceFile.delete()
+            scaleBitmapForAi(original, maxDim)
+        }.getOrNull()
+    }
+
+    private fun scaleBitmapForAi(bitmap: Bitmap, maxDim: Int): Bitmap {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (max(width, height) <= maxDim) return bitmap
+        val ratio = maxDim.toFloat() / max(width, height).toFloat()
+        val scaled = Bitmap.createScaledBitmap(
+            bitmap,
+            (width * ratio).toInt().coerceAtLeast(1),
+            (height * ratio).toInt().coerceAtLeast(1),
+            true
+        )
+        if (scaled !== bitmap) {
+            bitmap.recycle()
+        }
+        return scaled
+    }
+
     private fun saveResizedBitmap(context: Context, bitmap: Bitmap): String {
         val maxDim = 1080
         val width = bitmap.width
@@ -490,6 +523,27 @@ object MediaAndPrintHelper {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
         Toast.makeText(context, "Link copiado: $text", Toast.LENGTH_SHORT).show()
+    }
+
+    fun copyPlainText(
+        context: Context,
+        label: String,
+        text: String,
+        toastMessage: String = "Texto copiado!"
+    ) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
+    }
+
+    fun sharePlainText(context: Context, subject: String, text: String, chooserTitle: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(intent, chooserTitle)
+        runCatching { context.startActivity(chooser) }
     }
 
     fun shareWebLink(context: Context, url: String) {

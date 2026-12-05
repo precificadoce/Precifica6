@@ -15,11 +15,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +45,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.width
+import com.example.data.ai.ScannedReceiptIngredient
 import com.example.data.remote.CloudIngredient
 import com.example.domain.MeasurementUnit
 import com.example.domain.PricingCalculator
@@ -50,12 +55,18 @@ import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ManageCategoriesDialog
 import com.example.ui.components.MoneyText
+import com.example.ui.components.ReceiptScannerAiDialog
+import com.example.viewmodel.ReceiptScanUiState
 import kotlinx.coroutines.launch
 
 @Composable
 fun IngredientsScreen(
     ingredients: List<CloudIngredient>,
     categories: List<String>,
+    receiptScanState: ReceiptScanUiState = ReceiptScanUiState.Idle,
+    onScanReceipt: (Bitmap, String) -> Unit = { _, _ -> },
+    onSaveScannedIngredients: (List<ScannedReceiptIngredient>, () -> Unit) -> Unit = { _, _ -> },
+    onResetReceiptScan: () -> Unit = {},
     onSaveIngredient: (String, String, String, Double, String, Double) -> Unit,
     onDeleteIngredient: (String) -> Unit,
     countUsages: suspend (String) -> Int,
@@ -70,6 +81,7 @@ fun IngredientsScreen(
     var selectedCategory by remember { mutableStateOf("Todos") }
     var editingIngredient by remember { mutableStateOf<CloudIngredient?>(null) }
     var showFormDialog by remember(openCreateTrigger) { mutableStateOf(openCreateTrigger > 0) }
+    var showReceiptScanner by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Pair<CloudIngredient, Int>?>(null) }
     val scope = rememberCoroutineScope()
@@ -120,6 +132,23 @@ fun IngredientsScreen(
                 onSelectCategory = { selectedCategory = it },
                 onManageCategories = { showCategoryManager = true }
             )
+        }
+
+        item {
+            FilledTonalButton(
+                onClick = {
+                    onResetReceiptScan()
+                    showReceiptScanner = true
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ingredients_scan_receipt_ai_btn")
+            ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Ler Cupom ou Nota Fiscal com IA")
+            }
         }
 
         if (filtered.isEmpty()) {
@@ -226,6 +255,23 @@ fun IngredientsScreen(
                 onSaveIngredient(editingIngredient?.id.orEmpty(), name, category, qty, unit, price)
                 showFormDialog = false
                 editingIngredient = null
+            }
+        )
+    }
+
+    if (showReceiptScanner) {
+        ReceiptScannerAiDialog(
+            state = receiptScanState,
+            categories = categories,
+            onScanBitmap = onScanReceipt,
+            onSaveSelected = { selected ->
+                onSaveScannedIngredients(selected) {
+                    showReceiptScanner = false
+                }
+            },
+            onDismiss = {
+                onResetReceiptScan()
+                showReceiptScanner = false
             }
         )
     }

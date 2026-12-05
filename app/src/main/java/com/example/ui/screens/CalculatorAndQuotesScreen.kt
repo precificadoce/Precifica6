@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Remove
@@ -53,9 +54,11 @@ import com.example.domain.PricingCalculator
 import com.example.ui.components.CostDonutChart
 import com.example.ui.components.EditablePercentSlider
 import com.example.ui.components.MoneyText
+import com.example.ui.components.QuoteWhatsAppAiDialog
 import com.example.util.MediaAndPrintHelper
 import com.example.viewmodel.PricedQuote
 import com.example.viewmodel.PricedRecipe
+import com.example.viewmodel.QuoteWhatsAppUiState
 import kotlin.math.roundToInt
 
 @Composable
@@ -77,12 +80,16 @@ fun QuotesScreen(
     recipes: List<PricedRecipe>,
     quotes: List<PricedQuote>,
     businessName: String = "Minha Confeitaria",
+    quoteWhatsAppState: QuoteWhatsAppUiState = QuoteWhatsAppUiState.Idle,
+    onGenerateWhatsAppMessage: (PricedQuote, String) -> Unit = { _, _ -> },
+    onResetWhatsAppMessage: () -> Unit = {},
     openCreateTrigger: Int,
     onSaveQuote: (String, String, Double, Double, String, List<CloudQuoteItem>) -> Unit,
     onDeleteQuote: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showNewQuoteDialog by remember(openCreateTrigger) { mutableStateOf(openCreateTrigger > 0) }
+    var whatsAppTargetQuote by remember { mutableStateOf<PricedQuote?>(null) }
 
     Column(
         modifier = modifier
@@ -94,6 +101,10 @@ fun QuotesScreen(
             businessName = businessName,
             hasProducts = recipes.isNotEmpty(),
             onCreateNewQuote = { showNewQuoteDialog = true },
+            onGenerateWhatsApp = { pq ->
+                whatsAppTargetQuote = pq
+                onGenerateWhatsAppMessage(pq, "Simpático")
+            },
             onDeleteQuote = onDeleteQuote
         )
     }
@@ -105,6 +116,18 @@ fun QuotesScreen(
             onSave = { customer, date, delivery, discount, notes, items ->
                 onSaveQuote(customer, date, delivery, discount, notes, items)
                 showNewQuoteDialog = false
+            }
+        )
+    }
+
+    whatsAppTargetQuote?.let { target ->
+        QuoteWhatsAppAiDialog(
+            quote = target,
+            state = quoteWhatsAppState,
+            onRegenerate = { tone -> onGenerateWhatsAppMessage(target, tone) },
+            onDismiss = {
+                onResetWhatsAppMessage()
+                whatsAppTargetQuote = null
             }
         )
     }
@@ -158,6 +181,7 @@ fun CalculatorAndQuotesScreen(
                 businessName = settings.businessName,
                 hasProducts = recipes.isNotEmpty(),
                 onCreateNewQuote = { showNewQuoteDialog = true },
+                onGenerateWhatsApp = {},
                 onDeleteQuote = onDeleteQuote
             )
         }
@@ -371,6 +395,7 @@ private fun QuotesListContent(
     businessName: String,
     hasProducts: Boolean,
     onCreateNewQuote: () -> Unit,
+    onGenerateWhatsApp: (PricedQuote) -> Unit,
     onDeleteQuote: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -441,6 +466,16 @@ private fun QuotesListContent(
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { onGenerateWhatsApp(pq) },
+                                    modifier = Modifier.testTag("whatsapp_ai_quote_${pq.quote.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = "Gerar mensagem WhatsApp com IA",
+                                        tint = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
                                         MediaAndPrintHelper.printQuoteSheet(
