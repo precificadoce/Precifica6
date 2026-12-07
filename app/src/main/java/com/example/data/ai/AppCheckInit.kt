@@ -4,10 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
+import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.AppCheckProvider
+import com.google.firebase.appcheck.AppCheckProviderFactory
+import com.google.firebase.appcheck.AppCheckToken
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import com.google.firebase.appcheck.recaptcha.internal.RecaptchaAppCheckProvider
+import java.util.concurrent.Executors
 
 private const val TAG = "AppCheckInit"
 
@@ -63,11 +69,11 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     Log.d(TAG, "DebugAppCheckProviderFactory installed with persisted Intent debug token.")
                 } else if (!siteKey.isNullOrBlank()) {
                     // Sideloaded debug APK on a physical device has no Intent debug token:
-                    // use reCAPTCHA Enterprise so Firebase AI Logic attestation succeeds.
+                    // use resilient reCAPTCHA Enterprise so transient cold-start failures recover.
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                        ResilientRecaptchaAppCheckProviderFactory(siteKey)
                     )
-                    Log.d(TAG, "No Intent debug token; RecaptchaAppCheckProviderFactory installed.")
+                    Log.d(TAG, "No Intent debug token; ResilientRecaptchaAppCheckProviderFactory installed.")
                 } else {
                     Log.w(TAG, "No debug token and no recaptcha_site_key; falling back to DebugAppCheckProviderFactory.")
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
@@ -78,15 +84,80 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         } else {
             if (!siteKey.isNullOrBlank()) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                    ResilientRecaptchaAppCheckProviderFactory(siteKey)
                 )
-                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+                Log.d(TAG, "ResilientRecaptchaAppCheckProviderFactory installed.")
             } else {
                 Log.e(TAG, "recaptcha_site_key string resource not found or blank.")
             }
         }
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
+    }
+}
+
+private class ResilientRecaptchaAppCheckProviderFactory(
+    private val siteKey: String
+) : AppCheckProviderFactory {
+    override fun create(firebaseApp: FirebaseApp): AppCheckProvider {
+        return ResilientRecaptchaAppCheckProvider(firebaseApp, siteKey)
+    }
+}
+
+private class ResilientRecaptchaAppCheckProvider(
+    private val firebaseApp: FirebaseApp,
+    private val siteKey: String
+) : AppCheckProvider {
+    private val liteExecutor = Executors.newSingleThreadExecutor()
+    private val blockingExecutor = Executors.newCachedThreadPool()
+
+    @Volatile
+    private var delegate: AppCheckProvider =
+        RecaptchaAppCheckProviderFactory.getInstance(siteKey).create(firebaseApp)
+
+    private fun newFreshProvider(): RecaptchaAppCheckProvider {
+        return RecaptchaAppCheckProvider(
+            firebaseApp,
+            siteKey,
+            liteExecutor,
+            blockingExecutor
+        ).apply {
+            initializeRecaptchaClient()
+        }
+    }
+
+    override fun getToken(): Task<AppCheckToken> {
+        return delegate.getToken().continueWithTask(liteExecutor) { task ->
+            if (task.isSuccessful) {
+                task
+            } else {
+                Log.w(
+                    TAG,
+                    "reCAPTCHA App Check token fetch failed; recreating provider and retrying.",
+                    task.exception
+                )
+                val fresh = newFreshProvider()
+                delegate = fresh
+                fresh.getToken()
+            }
+        }
+    }
+
+    override fun getLimitedUseToken(): Task<AppCheckToken> {
+        return delegate.getLimitedUseToken().continueWithTask(liteExecutor) { task ->
+            if (task.isSuccessful) {
+                task
+            } else {
+                Log.w(
+                    TAG,
+                    "reCAPTCHA App Check limited-use token fetch failed; recreating provider and retrying.",
+                    task.exception
+                )
+                val fresh = newFreshProvider()
+                delegate = fresh
+                fresh.getLimitedUseToken()
+            }
+        }
     }
 }
 

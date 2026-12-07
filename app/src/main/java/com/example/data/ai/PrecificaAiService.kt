@@ -22,12 +22,16 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 private const val TAG = "PrecificaAiService"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
@@ -326,7 +330,57 @@ class PrecificaAiService {
         return false
     }
 
-    private suspend fun <T> runWithFallback(
+    private fun isAppCheckFailure(e: Exception): Boolean {
+        val msg = "${e.message.orEmpty()} ${e.localizedMessage.orEmpty()}".lowercase()
+        return "app check" in msg || "appcheck" in msg
+    }
+
+    private suspend fun awaitAppCheckToken(forceRefresh: Boolean): String = withTimeout(12_000L) {
+        suspendCancellableCoroutine { cont ->
+            FirebaseAppCheck.getInstance().getAppCheckToken(forceRefresh)
+                .addOnSuccessListener { token ->
+                    if (cont.isActive) cont.resume(token.token)
+                }
+                .addOnFailureListener { exc ->
+                    if (cont.isActive) cont.resumeWithException(exc)
+                }
+        }
+    }
+
+    private suspend fun ensureAppCheckReady() {
+        try {
+            val token = awaitAppCheckToken(forceRefresh = false)
+            if (token.isNotBlank()) return
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Cached/initial App Check token timed out; forcing refresh.", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Initial App Check token failed; forcing refresh.", e)
+        }
+
+        try {
+            awaitAppCheckToken(forceRefresh = true)
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.e(TAG, "Forced App Check token refresh timed out.", e)
+            throw IllegalStateException(
+                "A verificação de segurança (App Check) demorou muito. Verifique sua conexão e tente novamente.",
+                e
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Forced App Check token refresh failed.", e)
+            throw IllegalStateException(
+                "Falha na verificação do App Check (${e.localizedMessage ?: "verifique sua conexão"}). Tente novamente.",
+                e
+            )
+        }
+    }
+
+    private suspend fun <T> executeWithModelFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
         block: suspend (GenerativeModel) -> T
@@ -345,6 +399,26 @@ class PrecificaAiService {
             Log.w(TAG, "Primary model hit transient error; falling back", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        ensureAppCheckReady()
+        return try {
+            executeWithModelFallback(primary, fallback, block)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isAppCheckFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "AI call rejected App Check token; force-refreshing token and retrying once.", e)
+            awaitAppCheckToken(forceRefresh = true)
+            executeWithModelFallback(primary, fallback, block)
+        }
     }
 
     suspend fun parseReceiptFromImage(
