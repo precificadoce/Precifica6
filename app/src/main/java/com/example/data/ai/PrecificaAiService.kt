@@ -332,7 +332,24 @@ class PrecificaAiService {
 
     private fun isAppCheckFailure(e: Exception): Boolean {
         val msg = "${e.message.orEmpty()} ${e.localizedMessage.orEmpty()}".lowercase()
-        return "app check" in msg || "appcheck" in msg
+        return "app check" in msg || "appcheck" in msg || "app attestation failed" in msg
+    }
+
+    private fun isBackendAttestationRejection(e: Exception): Boolean {
+        val msg = "${e.message.orEmpty()} ${e.localizedMessage.orEmpty()}".lowercase()
+        return "code: 403" in msg ||
+            "code: 400" in msg ||
+            "code: 404" in msg ||
+            "app attestation failed" in msg
+    }
+
+    private fun formatAppCheckErrorMessage(e: Exception): String {
+        val raw = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "verifique sua conexão"
+        return if (isBackendAttestationRejection(e)) {
+            "Verificação de segurança recusada (App Check 403: App attestation failed). Por estar usando o APK de teste fora da Play Store, abra Ajustes > Verificação da IA para cadastrar e ativar o Token de Depuração deste aparelho."
+        } else {
+            "Falha na verificação do App Check ($raw). Tente novamente."
+        }
     }
 
     private suspend fun awaitAppCheckToken(forceRefresh: Boolean): String = withTimeout(12_000L) {
@@ -357,6 +374,10 @@ class PrecificaAiService {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isBackendAttestationRejection(e)) {
+                Log.e(TAG, "Backend rejected App Check attestation.", e)
+                throw IllegalStateException(formatAppCheckErrorMessage(e), e)
+            }
             Log.w(TAG, "Initial App Check token failed; forcing refresh.", e)
         }
 
@@ -373,10 +394,7 @@ class PrecificaAiService {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Forced App Check token refresh failed.", e)
-            throw IllegalStateException(
-                "Falha na verificação do App Check (${e.localizedMessage ?: "verifique sua conexão"}). Tente novamente.",
-                e
-            )
+            throw IllegalStateException(formatAppCheckErrorMessage(e), e)
         }
     }
 
@@ -412,11 +430,17 @@ class PrecificaAiService {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isAppCheckFailure(e)) {
+            if (!isAppCheckFailure(e) || isBackendAttestationRejection(e)) {
                 throw e
             }
-            Log.w(TAG, "AI call rejected App Check token; force-refreshing token and retrying once.", e)
-            awaitAppCheckToken(forceRefresh = true)
+            Log.w(TAG, "AI call rejected cached App Check token; force-refreshing token and retrying once.", e)
+            try {
+                awaitAppCheckToken(forceRefresh = true)
+            } catch (refreshExc: CancellationException) {
+                throw refreshExc
+            } catch (refreshExc: Exception) {
+                throw IllegalStateException(formatAppCheckErrorMessage(refreshExc), refreshExc)
+            }
             executeWithModelFallback(primary, fallback, block)
         }
     }

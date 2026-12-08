@@ -61,6 +61,7 @@ fun PricingAdvisorDialog(
     initialPrompt: String? = null,
     onSendQuestion: (String) -> Unit,
     onClearChat: () -> Unit,
+    onOpenAppCheckSettings: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -222,12 +223,30 @@ fun PricingAdvisorDialog(
                                 color = MaterialTheme.colorScheme.errorContainer,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = err,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(12.dp)
-                                )
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = err,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    val isAppCheckErr = err.contains("App Check", ignoreCase = true) ||
+                                        err.contains("403", ignoreCase = true) ||
+                                        err.contains("attestation", ignoreCase = true)
+                                    if (isAppCheckErr && onOpenAppCheckSettings != null) {
+                                        androidx.compose.material3.OutlinedButton(
+                                            onClick = onOpenAppCheckSettings,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("advisor_open_appcheck_settings_btn")
+                                        ) {
+                                            Text("Abrir Ajustes > Verificação da IA")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

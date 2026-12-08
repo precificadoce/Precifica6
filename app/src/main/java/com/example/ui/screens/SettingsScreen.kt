@@ -57,12 +57,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.preferences.BusinessSettings
 import com.example.data.preferences.ThemeMode
 import com.example.data.remote.CloudBakeryInvite
 import com.example.domain.GasCylinderType
 import com.example.domain.PricingCalculator
+import com.example.ui.components.AiAppCheckCard
 import com.example.ui.components.GAS_CONSUMPTION_PRESETS_180
 import com.example.ui.components.ManageCategoriesDialog
 import com.example.ui.components.OVEN_TEMP_PRESETS
@@ -769,6 +771,12 @@ fun SettingsScreen(
                         .testTag("settings_save_btn")
                 ) {
                     Text("Salvar Ajustes")
+                }
+            }
+
+            if (BuildConfig.DEBUG) {
+                item {
+                    AiAppCheckCard()
                 }
             }
 

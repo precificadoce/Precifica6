@@ -518,6 +518,13 @@ fun PrecificaDoceApp(
             initialPrompt = pendingAdvisorPrompt,
             onSendQuestion = { q -> viewModel.sendAdvisorQuestion(q) },
             onClearChat = { viewModel.clearAdvisorChat() },
+            onOpenAppCheckSettings = {
+                showAdvisorDialog = false
+                pendingAdvisorPrompt = null
+                navController.navigate(NavRoutes.SETTINGS) {
+                    launchSingleTop = true
+                }
+            },
             onDismiss = {
                 showAdvisorDialog = false
                 pendingAdvisorPrompt = null
