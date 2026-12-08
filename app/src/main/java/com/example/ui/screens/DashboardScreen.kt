@@ -75,7 +75,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.remote.CloudBakeryInvite
 import com.example.domain.PricingCalculator
@@ -83,6 +82,7 @@ import com.example.ui.components.CostBarLegend
 import com.example.ui.components.CostStackedBar
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MoneyText
+import com.example.ui.components.ProductPhotoImage
 import com.example.ui.components.SectionHeader
 import com.example.util.MediaAndPrintHelper
 import com.example.viewmodel.PrecificaUiState
@@ -572,7 +572,7 @@ private fun HeroBannerCard(
         }
     }
 
-    val hasCustomPhoto = !heroPhotoPath.isNullOrBlank() && File(heroPhotoPath).exists()
+    val hasCustomPhoto = MediaAndPrintHelper.hasDisplayablePhoto(heroPhotoPath)
 
     Card(
         shape = MaterialTheme.shapes.large,
@@ -585,8 +585,8 @@ private fun HeroBannerCard(
                 .height(216.dp)
         ) {
             if (hasCustomPhoto) {
-                AsyncImage(
-                    model = File(heroPhotoPath!!),
+                ProductPhotoImage(
+                    photoPath = heroPhotoPath,
                     contentDescription = "Foto da capa de $businessName",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -857,9 +857,9 @@ private fun DashboardProductSummaryCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (!photoPath.isNullOrBlank() && File(photoPath).exists()) {
-                        AsyncImage(
-                            model = File(photoPath),
+                    if (MediaAndPrintHelper.hasDisplayablePhoto(photoPath)) {
+                        ProductPhotoImage(
+                            photoPath = photoPath,
                             contentDescription = "Foto de ${priced.recipe.name}",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier

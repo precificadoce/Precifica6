@@ -39,7 +39,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.domain.PricingCalculator
 import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.CostBarLegend
@@ -47,8 +46,9 @@ import com.example.ui.components.CostStackedBar
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ManageCategoriesDialog
 import com.example.ui.components.MoneyText
+import com.example.ui.components.ProductPhotoImage
+import com.example.util.MediaAndPrintHelper
 import com.example.viewmodel.PricedRecipe
-import java.io.File
 
 @Composable
 fun RecipesScreen(
@@ -214,9 +214,9 @@ private fun ProductListCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Top
             ) {
-                if (!photoPath.isNullOrBlank() && File(photoPath).exists()) {
-                    AsyncImage(
-                        model = File(photoPath),
+                if (MediaAndPrintHelper.hasDisplayablePhoto(photoPath)) {
+                    ProductPhotoImage(
+                        photoPath = photoPath,
                         contentDescription = "Foto de ${priced.recipe.name}",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

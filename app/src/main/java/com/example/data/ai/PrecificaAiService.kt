@@ -343,6 +343,18 @@ class PrecificaAiService {
             "app attestation failed" in msg
     }
 
+    private fun isAppCheckOrAuthRejection(e: Exception): Boolean {
+        if (isAppCheckFailure(e) || isBackendAttestationRejection(e)) {
+            return true
+        }
+        val msg = "${e.message.orEmpty()} ${e.localizedMessage.orEmpty()}".lowercase()
+        return NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+            "attestation" in msg ||
+            "permission_denied" in msg ||
+            "permission denied" in msg ||
+            "unauthenticated" in msg
+    }
+
     private fun formatAppCheckErrorMessage(e: Exception): String {
         val raw = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "verifique sua conexão"
         return if (isBackendAttestationRejection(e)) {
@@ -364,10 +376,10 @@ class PrecificaAiService {
         }
     }
 
-    private suspend fun ensureAppCheckReady() {
+    private suspend fun ensureAppCheckReady(): Exception? {
         try {
             val token = awaitAppCheckToken(forceRefresh = false)
-            if (token.isNotBlank()) return
+            if (token.isNotBlank()) return null
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Cached/initial App Check token timed out; forcing refresh.", e)
@@ -375,26 +387,31 @@ class PrecificaAiService {
             throw e
         } catch (e: Exception) {
             if (isBackendAttestationRejection(e)) {
-                Log.e(TAG, "Backend rejected App Check attestation.", e)
-                throw IllegalStateException(formatAppCheckErrorMessage(e), e)
+                Log.w(TAG, "Backend rejected App Check attestation; allowing Firebase AI request to proceed in case API enforcement is disabled.", e)
+                return e
             }
             Log.w(TAG, "Initial App Check token failed; forcing refresh.", e)
         }
 
-        try {
-            awaitAppCheckToken(forceRefresh = true)
+        return try {
+            val refreshedToken = awaitAppCheckToken(forceRefresh = true)
+            if (refreshedToken.isNotBlank()) {
+                null
+            } else {
+                IllegalStateException("App Check retornou um token vazio.")
+            }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.e(TAG, "Forced App Check token refresh timed out.", e)
-            throw IllegalStateException(
+            Log.w(TAG, "Forced App Check token refresh timed out.", e)
+            IllegalStateException(
                 "A verificação de segurança (App Check) demorou muito. Verifique sua conexão e tente novamente.",
                 e
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Forced App Check token refresh failed.", e)
-            throw IllegalStateException(formatAppCheckErrorMessage(e), e)
+            Log.w(TAG, "Forced App Check token refresh failed.", e)
+            e
         }
     }
 
@@ -424,12 +441,15 @@ class PrecificaAiService {
         fallback: GenerativeModel,
         block: suspend (GenerativeModel) -> T
     ): T {
-        ensureAppCheckReady()
+        val preflightError = ensureAppCheckReady()
         return try {
             executeWithModelFallback(primary, fallback, block)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (preflightError != null && isAppCheckOrAuthRejection(e)) {
+                throw IllegalStateException(formatAppCheckErrorMessage(preflightError), e)
+            }
             if (!isAppCheckFailure(e) || isBackendAttestationRejection(e)) {
                 throw e
             }

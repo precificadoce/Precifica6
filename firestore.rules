@@ -146,7 +146,7 @@ service cloud.firestore {
              isNumberInRange(data.profitMarkupPercent, 0, 500) &&
              isNumberInRange(data.cardFeePercent, 0, 50) &&
              data.notes is string && data.notes.size() <= 2000 &&
-             (!('photoPath' in data) || data.photoPath == null || (data.photoPath is string && data.photoPath.size() <= 500)) &&
+             (!('photoPath' in data) || data.photoPath == null || (data.photoPath is string && data.photoPath.size() <= 260000)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }

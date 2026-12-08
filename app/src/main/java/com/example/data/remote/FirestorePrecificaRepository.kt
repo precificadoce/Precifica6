@@ -289,7 +289,7 @@ class FirestorePrecificaRepository(
             val safeMarkup = recipe.profitMarkupPercent.coerceIn(0.0, 500.0)
             val safeCardFee = recipe.cardFeePercent.coerceIn(0.0, 50.0)
             val safeNotes = recipe.notes.trim().take(2000)
-            val safePhoto = recipe.photoPath?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
+            val safePhoto = sanitizePhotoPath(recipe.photoPath)
 
             val existingItemsSnap = if (!isNew) {
                 userRoot(uid).collection("recipe_items")
@@ -396,7 +396,7 @@ class FirestorePrecificaRepository(
         return try {
             val uid = requireSignedInBakeryOwner(userId)
             require(recipeId.isNotBlank()) { "ID de produto inválido." }
-            val safePhoto = photoPath?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
+            val safePhoto = sanitizePhotoPath(photoPath)
             val updates = mapOf<String, Any>(
                 "photoPath" to (safePhoto ?: FieldValue.delete()),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -865,7 +865,7 @@ class FirestorePrecificaRepository(
                 val rec = rel.recipe
                 val recDocId = "local_rec_${rec.id}"
                 val recRef = userRoot(uid).collection("recipes").document(recDocId)
-                val safePhoto = rec.photoPath?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
+                val safePhoto = sanitizePhotoPath(rec.photoPath)
                 val recPayload = buildMap<String, Any> {
                     put("userId", uid)
                     put("name", rec.name.trim().take(120).ifBlank { "Produto" })
@@ -1139,5 +1139,10 @@ class FirestorePrecificaRepository(
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
+    }
+
+    private fun sanitizePhotoPath(photoPath: String?): String? {
+        val trimmed = photoPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return trimmed.takeIf { it.toByteArray(Charsets.UTF_8).size <= 260_000 }
     }
 }

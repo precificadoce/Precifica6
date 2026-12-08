@@ -35,6 +35,7 @@ import com.example.util.MediaAndPrintHelper
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 data class PricedRecipe(
@@ -194,8 +196,36 @@ class PrecificaViewModel(
         }
     }
 
+    private val attemptedCloudPhotoMigrations = mutableSetOf<String>()
+
+    private fun migrateLegacyLocalPhotosIfNeeded(ownerId: String, recipes: List<CloudRecipeWithItems>) {
+        val candidates = recipes.map { it.recipe }.filter { rec ->
+            rec.id.isNotBlank() &&
+                attemptedCloudPhotoMigrations.add("$ownerId:${rec.id}") &&
+                MediaAndPrintHelper.isLocalPhotoFile(rec.photoPath)
+        }
+        if (candidates.isEmpty()) return
+        viewModelScope.launch {
+            for (rec in candidates) {
+                val oldPath = rec.photoPath
+                val cloudUri = withContext(Dispatchers.IO) {
+                    MediaAndPrintHelper.convertLocalPhotoToCloudDataUri(oldPath)
+                }
+                if (cloudUri != null && cloudUri != oldPath) {
+                    cloudRepository.updateProductPhoto(ownerId, rec.id, cloudUri)
+                        .onSuccess {
+                            MediaAndPrintHelper.deletePhotoFile(oldPath)
+                        }
+                }
+            }
+        }
+    }
+
     private val recipesStream = activeOwnerIdState.flatMapLatest { ownerId ->
         cloudRepository.observeRecipesWithItems(ownerId)
+            .onEach { list ->
+                migrateLegacyLocalPhotosIfNeeded(ownerId, list)
+            }
             .catch { e ->
                 if (e is CancellationException) throw e
                 handleSharedStreamFailure(ownerId, "produtos", e)

@@ -497,4 +497,25 @@ test("Schema hardening: rejects ghost fields, id field in payload, immutable cre
       gasUsageMode: "CHURRASQUEIRA",
     })
   );
+
+  // Cloud photo Data URI (within 260,000 bytes) succeeds; oversized photoPath (> 260,000 bytes) fails
+  const validCloudPhoto = "data:image/jpeg;base64," + "A".repeat(40000);
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recipes").doc("rec_photo_ok").set({
+      ...validRecipePayload(ALICE_UID, created),
+      photoPath: validCloudPhoto,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recipes").doc("rec_photo_ok").update({
+      photoPath: "data:image/jpeg;base64," + "B".repeat(120000),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recipes").doc("rec_photo_too_big").set({
+      ...validRecipePayload(ALICE_UID, created),
+      photoPath: "data:image/jpeg;base64," + "C".repeat(260001),
+    })
+  );
 });

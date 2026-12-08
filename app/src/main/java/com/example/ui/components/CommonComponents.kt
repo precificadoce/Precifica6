@@ -455,6 +455,26 @@ fun EditablePercentSlider(
 }
 
 @Composable
+fun ProductPhotoImage(
+    photoPath: String?,
+    contentDescription: String?,
+    contentScale: ContentScale = ContentScale.Crop,
+    modifier: Modifier = Modifier
+) {
+    val imageModel = remember(photoPath) {
+        MediaAndPrintHelper.resolveCoilImageModel(photoPath)
+    }
+    if (imageModel != null) {
+        AsyncImage(
+            model = imageModel,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
 fun ProductPhotoPickerSection(
     photoPath: String?,
     onPhotoChanged: (String?) -> Unit,
@@ -518,7 +538,7 @@ fun ProductPhotoPickerSection(
         }
     }
 
-    val hasPhoto = !photoPath.isNullOrBlank() && File(photoPath).exists()
+    val hasPhoto = MediaAndPrintHelper.hasDisplayablePhoto(photoPath)
 
     if (hasPhoto) {
         Box(
@@ -528,8 +548,8 @@ fun ProductPhotoPickerSection(
                 .clip(MaterialTheme.shapes.large)
                 .clickable { showZoomDialog = true }
         ) {
-            AsyncImage(
-                model = File(photoPath!!),
+            ProductPhotoImage(
+                photoPath = photoPath,
                 contentDescription = "Foto do produto",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -656,15 +676,15 @@ fun ProductPhotoPickerSection(
         )
     }
 
-    if (showZoomDialog && !photoPath.isNullOrBlank()) {
+    if (showZoomDialog && hasPhoto) {
         Dialog(onDismissRequest = { showZoomDialog = false }) {
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = Color.Black
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    AsyncImage(
-                        model = File(photoPath),
+                    ProductPhotoImage(
+                        photoPath = photoPath,
                         contentDescription = "Foto ampliada do produto",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier

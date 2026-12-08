@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.print.PrintAttributes
 import android.print.PrintManager
@@ -38,20 +40,89 @@ object MediaAndPrintHelper {
         return uri to file
     }
 
+    private const val CLOUD_PHOTO_TARGET_MAX_CHARS = 180_000
+    private const val CLOUD_PHOTO_HARD_MAX_CHARS = 250_000
+
+    fun isCloudPhoto(photoPath: String?): Boolean {
+        val trimmed = photoPath?.trim().orEmpty()
+        return trimmed.startsWith("data:image/", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+    }
+
+    fun isLocalPhotoFile(photoPath: String?): Boolean {
+        val trimmed = photoPath?.trim().orEmpty()
+        if (trimmed.isEmpty() || isCloudPhoto(trimmed)) return false
+        return File(trimmed).exists()
+    }
+
+    fun hasDisplayablePhoto(photoPath: String?): Boolean {
+        return isCloudPhoto(photoPath) || isLocalPhotoFile(photoPath)
+    }
+
+    fun resolveCoilImageModel(photoPath: String?): Any? {
+        val trimmed = photoPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (trimmed.startsWith("data:image/", ignoreCase = true)) {
+            val commaIdx = trimmed.indexOf(',')
+            if (commaIdx <= 0 || commaIdx >= trimmed.lastIndex) return null
+            val b64 = trimmed.substring(commaIdx + 1)
+            return runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+        }
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed
+        }
+        return File(trimmed).takeIf { it.exists() }
+    }
+
     fun persistResizedPhotoFromUri(context: Context, sourceUri: Uri): String? {
         return runCatching {
+            val orientation = context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                runCatching {
+                    ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            } ?: ExifInterface.ORIENTATION_NORMAL
+
             val input = context.contentResolver.openInputStream(sourceUri) ?: return null
-            val original = input.use { BitmapFactory.decodeStream(it) } ?: return null
-            saveResizedBitmap(context, original)
+            val decoded = input.use { BitmapFactory.decodeStream(it) } ?: return null
+            val oriented = applyExifOrientation(decoded, orientation)
+            encodeCloudDataUri(oriented)
         }.getOrNull()
     }
 
     fun persistResizedPhotoFromFile(context: Context, sourceFile: File): String? {
         return runCatching {
-            val original = BitmapFactory.decodeFile(sourceFile.absolutePath) ?: return null
-            val savedPath = saveResizedBitmap(context, original)
+            val orientation = runCatching {
+                ExifInterface(sourceFile.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            val decoded = BitmapFactory.decodeFile(sourceFile.absolutePath) ?: return null
+            val oriented = applyExifOrientation(decoded, orientation)
+            val dataUri = encodeCloudDataUri(oriented)
             sourceFile.delete()
-            savedPath
+            dataUri
+        }.getOrNull()
+    }
+
+    fun convertLocalPhotoToCloudDataUri(sourcePath: String?): String? {
+        val trimmed = sourcePath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (isCloudPhoto(trimmed)) return trimmed
+        return runCatching {
+            val file = File(trimmed)
+            if (!file.exists()) return null
+            val orientation = runCatching {
+                ExifInterface(file.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            val decoded = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            val oriented = applyExifOrientation(decoded, orientation)
+            encodeCloudDataUri(oriented)
         }.getOrNull()
     }
 
@@ -71,6 +142,25 @@ object MediaAndPrintHelper {
         }.getOrNull()
     }
 
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            else -> return bitmap
+        }
+        val rotated = runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrNull() ?: return bitmap
+        if (rotated !== bitmap) {
+            bitmap.recycle()
+        }
+        return rotated
+    }
+
     private fun scaleBitmapForAi(bitmap: Bitmap, maxDim: Int): Bitmap {
         val width = bitmap.width
         val height = bitmap.height
@@ -88,35 +178,37 @@ object MediaAndPrintHelper {
         return scaled
     }
 
-    private fun saveResizedBitmap(context: Context, bitmap: Bitmap): String {
-        val maxDim = 1080
-        val width = bitmap.width
-        val height = bitmap.height
-        val scaled = if (max(width, height) > maxDim) {
-            val ratio = maxDim.toFloat() / max(width, height).toFloat()
-            Bitmap.createScaledBitmap(
-                bitmap,
-                (width * ratio).toInt().coerceAtLeast(1),
-                (height * ratio).toInt().coerceAtLeast(1),
-                true
-            )
-        } else {
-            bitmap
+    private fun encodeCloudDataUri(bitmap: Bitmap): String? {
+        var current = scaleBitmapForAi(bitmap, 520)
+        var bestResult: String? = null
+        val qualities = intArrayOf(78, 66, 54, 42)
+        for (q in qualities) {
+            val baos = ByteArrayOutputStream()
+            current.compress(Bitmap.CompressFormat.JPEG, q, baos)
+            val dataUri = "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            bestResult = dataUri
+            if (dataUri.length <= CLOUD_PHOTO_TARGET_MAX_CHARS) {
+                current.recycle()
+                return dataUri
+            }
         }
-
-        val photosDir = File(context.filesDir, "product_photos").apply { mkdirs() }
-        val outFile = File(photosDir, "prod_${UUID.randomUUID()}.jpg")
-        FileOutputStream(outFile).use { out ->
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        val smaller = scaleBitmapForAi(current, 360)
+        for (q in intArrayOf(68, 52, 38)) {
+            val baos = ByteArrayOutputStream()
+            smaller.compress(Bitmap.CompressFormat.JPEG, q, baos)
+            val dataUri = "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            bestResult = dataUri
+            if (dataUri.length <= CLOUD_PHOTO_TARGET_MAX_CHARS) {
+                smaller.recycle()
+                return dataUri
+            }
         }
-        if (scaled !== bitmap) {
-            scaled.recycle()
-        }
-        return outFile.absolutePath
+        smaller.recycle()
+        return bestResult?.takeIf { it.length <= CLOUD_PHOTO_HARD_MAX_CHARS }
     }
 
     fun deletePhotoFile(path: String?) {
-        if (path.isNullOrBlank()) return
+        if (path.isNullOrBlank() || isCloudPhoto(path)) return
         runCatching {
             val file = File(path)
             if (file.exists()) file.delete()
@@ -125,7 +217,8 @@ object MediaAndPrintHelper {
 
     fun duplicatePhotoFile(context: Context, sourcePath: String?): String? {
         if (sourcePath.isNullOrBlank()) return null
-        return runCatching {
+        if (isCloudPhoto(sourcePath)) return sourcePath
+        return convertLocalPhotoToCloudDataUri(sourcePath) ?: runCatching {
             val src = File(sourcePath)
             if (!src.exists()) return null
             val photosDir = File(context.filesDir, "product_photos").apply { mkdirs() }
@@ -142,14 +235,17 @@ object MediaAndPrintHelper {
     ) {
         val recipe = priced.recipe
         val b = priced.breakdown
-        val photoBase64 = recipe.photoPath?.let { path ->
-            runCatching {
-                val file = File(path)
-                if (file.exists()) {
-                    val bytes = file.readBytes()
-                    Base64.encodeToString(bytes, Base64.NO_WRAP)
-                } else null
-            }.getOrNull()
+        val photoSrc = recipe.photoPath?.let { path ->
+            val trimmed = path.trim()
+            when {
+                isCloudPhoto(trimmed) -> trimmed
+                else -> runCatching {
+                    val file = File(trimmed)
+                    if (file.exists()) {
+                        "data:image/jpeg;base64," + Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+                    } else null
+                }.getOrNull()
+            }
         }
 
         val sectionsToPrint = RecipeSection.entries.mapNotNull { sec ->
@@ -197,10 +293,10 @@ object MediaAndPrintHelper {
             }
         }
 
-        val photoColHtml = if (photoBase64 != null) {
+        val photoColHtml = if (photoSrc != null) {
             """
             <div class="hd-photo-col">
-              <img class="photo" src="data:image/jpeg;base64,$photoBase64" alt="Foto do produto" />
+              <img class="photo" src="${escapeHtml(photoSrc)}" alt="Foto do produto" />
             </div>
             """.trimIndent()
         } else ""

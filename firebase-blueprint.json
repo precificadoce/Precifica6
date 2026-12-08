@@ -173,7 +173,10 @@
         "profitMarkupPercent": { "type": "number" },
         "cardFeePercent": { "type": "number" },
         "notes": { "type": "string" },
-        "photoPath": { "type": "string" },
+        "photoPath": {
+          "type": "string",
+          "description": "Data URI JPEG compacta (data:image/jpeg;base64,...), URL HTTPS ou caminho legado até 260 KB."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
