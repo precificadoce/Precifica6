@@ -130,7 +130,7 @@ fun RecipeEditorScreen(
     ) -> Unit = { _, _, _ -> },
     onResetRecipeAi: () -> Unit = {},
     onSave: (CloudRecipe, List<CloudRecipeItem>, GasCylinderType, Double, Double) -> Unit,
-    onSaveIngredient: (String, String, String, Double, String, Double) -> Unit,
+    onSaveIngredient: (String, String, String, String, String, Double, String, Double) -> Unit,
     onAddProductCategory: (String) -> Unit,
     onRenameProductCategory: (String, String) -> Unit,
     onDeleteProductCategory: (String) -> Unit,
@@ -1124,9 +1124,9 @@ fun RecipeEditorScreen(
                     showItemPicker = true
                 }
             },
-            onConfirm = { ingName, ingCat, packQty, packUnit, packPrice ->
+            onConfirm = { ingName, ingCat, ingBrand, ingLocation, packQty, packUnit, packPrice ->
                 val targetId = editingIng?.id.orEmpty()
-                onSaveIngredient(targetId, ingName, ingCat, packQty, packUnit, packPrice)
+                onSaveIngredient(targetId, ingName, ingCat, ingBrand, ingLocation, packQty, packUnit, packPrice)
                 if (targetId.isNotBlank()) {
                     // Optimistically update draft lines immediately while Firestore snapshot refreshes
                     for (i in draftLines.indices) {
@@ -1136,6 +1136,8 @@ fun RecipeEditorScreen(
                                 ingredient = line.ingredient.copy(
                                     name = ingName,
                                     category = ingCat,
+                                    brand = ingBrand,
+                                    purchaseLocation = ingLocation,
                                     packageQuantity = packQty,
                                     packageUnit = packUnit,
                                     packagePrice = packPrice
@@ -1831,7 +1833,9 @@ private fun PickIngredientOrProductDialog(
         } else {
             allIngredients.filter {
                 it.name.contains(searchQuery, ignoreCase = true) ||
-                    it.category.contains(searchQuery, ignoreCase = true)
+                    it.category.contains(searchQuery, ignoreCase = true) ||
+                    it.brand.contains(searchQuery, ignoreCase = true) ||
+                    it.purchaseLocation.contains(searchQuery, ignoreCase = true)
             }
         }
     }
@@ -1993,10 +1997,17 @@ private fun PickIngredientOrProductDialog(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            Text(
+                                            val subtitleParts = listOfNotNull(
                                                 "${PricingCalculator.formatQuantity(ing.packageQuantity)} ${ing.packageUnit}",
+                                                ing.brand.takeIf { it.isNotBlank() },
+                                                ing.purchaseLocation.takeIf { it.isNotBlank() }
+                                            )
+                                            Text(
+                                                subtitleParts.joinToString(" • "),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         Text(

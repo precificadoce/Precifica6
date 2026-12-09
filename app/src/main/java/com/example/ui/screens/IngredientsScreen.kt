@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
@@ -67,7 +69,7 @@ fun IngredientsScreen(
     onScanReceipt: (Bitmap, String) -> Unit = { _, _ -> },
     onSaveScannedIngredients: (List<ScannedReceiptIngredient>, () -> Unit) -> Unit = { _, _ -> },
     onResetReceiptScan: () -> Unit = {},
-    onSaveIngredient: (String, String, String, Double, String, Double) -> Unit,
+    onSaveIngredient: (String, String, String, String, String, Double, String, Double) -> Unit,
     onDeleteIngredient: (String) -> Unit,
     countUsages: suspend (String) -> Int,
     onLoadStarterCatalog: () -> Unit,
@@ -92,7 +94,10 @@ fun IngredientsScreen(
     val filtered = remember(ingredients, searchQuery, activeCategory) {
         ingredients.filter { item ->
             val matchesCat = activeCategory == "Todos" || item.category.equals(activeCategory, ignoreCase = true)
-            val matchesQuery = searchQuery.isBlank() || item.name.contains(searchQuery, ignoreCase = true)
+            val matchesQuery = searchQuery.isBlank() ||
+                item.name.contains(searchQuery, ignoreCase = true) ||
+                item.brand.contains(searchQuery, ignoreCase = true) ||
+                item.purchaseLocation.contains(searchQuery, ignoreCase = true)
             matchesCat && matchesQuery
         }
     }
@@ -108,7 +113,7 @@ fun IngredientsScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Buscar insumo ou embalagem...") },
+                placeholder = { Text("Buscar insumo, marca ou local...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -213,6 +218,19 @@ fun IngredientsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            val metaParts = listOfNotNull(
+                                ing.brand.takeIf { it.isNotBlank() }?.let { "Marca: $it" },
+                                ing.purchaseLocation.takeIf { it.isNotBlank() }?.let { "Local: $it" }
+                            )
+                            if (metaParts.isNotEmpty()) {
+                                Text(
+                                    text = metaParts.joinToString("  •  "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             MoneyText(
@@ -251,8 +269,8 @@ fun IngredientsScreen(
                 showFormDialog = false
                 editingIngredient = null
             },
-            onConfirm = { name, category, qty, unit, price ->
-                onSaveIngredient(editingIngredient?.id.orEmpty(), name, category, qty, unit, price)
+            onConfirm = { name, category, brand, purchaseLocation, qty, unit, price ->
+                onSaveIngredient(editingIngredient?.id.orEmpty(), name, category, brand, purchaseLocation, qty, unit, price)
                 showFormDialog = false
                 editingIngredient = null
             }
@@ -331,7 +349,7 @@ fun IngredientFormDialog(
     categories: List<String>,
     onManageCategories: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    onConfirm: (String, String, Double, String, Double) -> Unit
+    onConfirm: (String, String, String, String, Double, String, Double) -> Unit
 ) {
     val editableCats = remember(categories, initial?.category) {
         val base = categories.ifEmpty { listOf("Outros") }
@@ -339,6 +357,8 @@ fun IngredientFormDialog(
         if (existing != null && existing.isNotBlank() && existing !in base) base + existing else base
     }
     var name by remember { mutableStateOf(initial?.name ?: "") }
+    var brand by remember { mutableStateOf(initial?.brand ?: "") }
+    var purchaseLocation by remember { mutableStateOf(initial?.purchaseLocation ?: "") }
     var category by remember { mutableStateOf(initial?.category ?: editableCats.first()) }
     var qtyText by remember {
         mutableStateOf(initial?.packageQuantity?.let { PricingCalculator.formatQuantity(it) } ?: "395")
@@ -356,7 +376,10 @@ fun IngredientFormDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Novo Insumo" else "Editar Insumo") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (errorMsg != null) {
                     Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
@@ -372,6 +395,26 @@ fun IngredientFormDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ingredient_name_input")
+                )
+                OutlinedTextField(
+                    value = brand,
+                    onValueChange = { brand = it },
+                    label = { Text("Marca do produto (opcional)") },
+                    placeholder = { Text("Ex: Moça, Nestlé, Italac") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ingredient_brand_input")
+                )
+                OutlinedTextField(
+                    value = purchaseLocation,
+                    onValueChange = { purchaseLocation = it },
+                    label = { Text("Onde foi comprado (opcional)") },
+                    placeholder = { Text("Ex: Atacadão, Assaí, Loja de Festas") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ingredient_purchase_location_input")
                 )
 
                 Row(
@@ -457,7 +500,15 @@ fun IngredientFormDialog(
                         errorMsg = "Informe quantidade e preço maiores que zero."
                         return@Button
                     }
-                    onConfirm(name.trim(), category, parsedQty, selectedUnit.symbol, parsedPrice)
+                    onConfirm(
+                        name.trim(),
+                        category,
+                        brand.trim(),
+                        purchaseLocation.trim(),
+                        parsedQty,
+                        selectedUnit.symbol,
+                        parsedPrice
+                    )
                 },
                 modifier = Modifier.testTag("ingredient_save_btn")
             ) {

@@ -118,6 +118,8 @@ service cloud.firestore {
       return data.userId is string && data.userId == userId &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             (!('brand' in data) || (data.brand is string && data.brand.size() <= 80)) &&
+             (!('purchaseLocation' in data) || (data.purchaseLocation is string && data.purchaseLocation.size() <= 100)) &&
              isPosNumber(data.packageQuantity) &&
              isValidUnit(data.packageUnit) &&
              isNonNegNumber(data.packagePrice) &&
@@ -336,8 +338,8 @@ service cloud.firestore {
                          'packageUnit', 'packagePrice', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'name', 'category', 'packageQuantity',
-                         'packageUnit', 'packagePrice', 'createdAt', 'updatedAt'
+                         'userId', 'name', 'category', 'brand', 'purchaseLocation',
+                         'packageQuantity', 'packageUnit', 'packagePrice', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidIngredient(incoming(), userId);
       allow update: if hasBakeryAccess(userId) &&
@@ -346,7 +348,8 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'name', 'category', 'packageQuantity', 'packageUnit', 'packagePrice', 'updatedAt'
+                         'name', 'category', 'brand', 'purchaseLocation',
+                         'packageQuantity', 'packageUnit', 'packagePrice', 'updatedAt'
                        ]);
       allow delete: if hasBakeryAccess(userId) && isValidId(ingredientId);
     }

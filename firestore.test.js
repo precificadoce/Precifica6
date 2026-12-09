@@ -193,14 +193,30 @@ test("Authenticated owner can create, list, update, and delete settings, ingredi
   );
 
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_1").set(
-      validIngredientPayload(ALICE_UID, created)
-    )
+    aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_1").set({
+      ...validIngredientPayload(ALICE_UID, created),
+      brand: "Moça",
+      purchaseLocation: "Atacadão",
+    })
   );
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_1").update({
       packagePrice: 8.1,
+      brand: "Italac",
+      purchaseLocation: "Assaí Atacadista",
       updatedAt: updated,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_bad_brand").set({
+      ...validIngredientPayload(ALICE_UID, created),
+      brand: "X".repeat(81),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_bad_loc").set({
+      ...validIngredientPayload(ALICE_UID, created),
+      purchaseLocation: "Y".repeat(101),
     })
   );
   await assertSucceeds(

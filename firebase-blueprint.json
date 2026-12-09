@@ -101,6 +101,8 @@
         "userId": { "type": "string" },
         "name": { "type": "string" },
         "category": { "type": "string" },
+        "brand": { "type": "string", "description": "Marca do insumo (opcional)." },
+        "purchaseLocation": { "type": "string", "description": "Local onde o insumo foi comprado (opcional)." },
         "packageQuantity": { "type": "number" },
         "packageUnit": {
           "type": "string",

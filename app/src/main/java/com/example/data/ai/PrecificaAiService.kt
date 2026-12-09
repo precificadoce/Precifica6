@@ -57,6 +57,8 @@ data class ScannedReceiptIngredient(
     val id: String,
     val name: String,
     val category: String,
+    val brand: String = "",
+    val purchaseLocation: String = "",
     val packageQuantity: Double,
     val packageUnit: String,
     val packagePrice: Double,
@@ -102,22 +104,32 @@ class PrecificaAiService {
     private val receiptSchema by lazy {
         Schema.obj(
             properties = mapOf(
+                "storeName" to Schema.string(
+                    description = "Nome do estabelecimento/supermercado/atacadão onde a compra foi feita, se visível",
+                    nullable = true
+                ),
                 "items" to Schema.array(
                     items = Schema.obj(
                         properties = mapOf(
                             "name" to Schema.string(description = "Nome claro em português do insumo ou embalagem"),
                             "category" to Schema.string(description = "Categoria mais próxima dentre as fornecidas"),
+                            "brand" to Schema.string(
+                                description = "Marca do produto se estiver no cupom/lista, ou string vazia",
+                                nullable = true
+                            ),
                             "packageQuantity" to Schema.double(description = "Quantidade total da embalagem (ex: 395, 1, 200)"),
                             "packageUnit" to Schema.enumeration(
                                 values = listOf("g", "kg", "ml", "L", "un"),
                                 description = "Unidade da embalagem"
                             ),
                             "packagePrice" to Schema.double(description = "Preço total pago pelo item em reais")
-                        )
+                        ),
+                        optionalProperties = listOf("brand")
                     ),
                     description = "Lista de insumos ou embalagens alimentícias identificados no cupom ou lista"
                 )
-            )
+            ),
+            optionalProperties = listOf("storeName")
         )
     }
 
@@ -196,6 +208,7 @@ class PrecificaAiService {
                 Expanda abreviações típicas de cupom fiscal brasileiro (ex: "LT COND" -> "Leite Condensado", "CR LEITE" -> "Creme de Leite", "CHOC PO" -> "Chocolate em Pó", "MARG" -> "Margarina", "FAR TRIGO" -> "Farinha de Trigo").
                 Se o cupom mostrar peso por kg (ex: 0,450 kg x R$ 30,00 = R$ 13,50), informe packageQuantity=450 e packageUnit="g" (ou 0.45 e "kg") e packagePrice=13.50.
                 Se não houver peso claro na descrição, use packageQuantity=1, packageUnit="un" e o preço pago.
+                Sempre que aparecer no cabeçalho o nome da loja/mercado/atacadão, preencha storeName; e quando houver a marca do item, preencha brand.
                 """.trimIndent()
             )
         }
@@ -497,6 +510,7 @@ class PrecificaAiService {
         }
 
         val root = JSONObject(jsonString)
+        val storeName = root.optString("storeName").trim().take(100)
         val array = root.optJSONArray("items") ?: return emptyList()
         val parsed = mutableListOf<ScannedReceiptIngredient>()
         for (i in 0 until array.length()) {
@@ -506,6 +520,7 @@ class PrecificaAiService {
             val rawCat = obj.optString("category").trim()
             val resolvedCat = allowedCategories.firstOrNull { it.equals(rawCat, ignoreCase = true) }
                 ?: rawCat.ifBlank { allowedCategories.last() }
+            val brand = obj.optString("brand").trim().take(80)
             val qty = obj.optDouble("packageQuantity", 1.0).let { if (it <= 0.0 || it.isNaN()) 1.0 else it }
             val unit = MeasurementUnit.fromSymbol(obj.optString("packageUnit", "un")).symbol
             val price = obj.optDouble("packagePrice", 0.0).let { if (it < 0.0 || it.isNaN()) 0.0 else it }
@@ -514,6 +529,8 @@ class PrecificaAiService {
                     id = "scan_${i}_${name.hashCode()}",
                     name = name,
                     category = resolvedCat,
+                    brand = brand,
+                    purchaseLocation = storeName,
                     packageQuantity = qty,
                     packageUnit = unit,
                     packagePrice = price,

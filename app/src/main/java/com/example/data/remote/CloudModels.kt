@@ -18,6 +18,8 @@ data class CloudIngredient(
     val userId: String = "",
     val name: String = "",
     val category: String = "Outros",
+    val brand: String = "",
+    val purchaseLocation: String = "",
     val packageQuantity: Double = 1.0,
     val packageUnit: String = "g",
     val packagePrice: Double = 0.0,

@@ -407,8 +407,15 @@ private fun ScannedIngredientRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val scanDetails = listOfNotNull(
+                    item.category,
+                    "${PricingCalculator.formatQuantity(item.packageQuantity)} ${item.packageUnit}",
+                    PricingCalculator.formatBrl(item.packagePrice),
+                    item.brand.takeIf { it.isNotBlank() },
+                    item.purchaseLocation.takeIf { it.isNotBlank() }
+                )
                 Text(
-                    text = "${item.category} • ${PricingCalculator.formatQuantity(item.packageQuantity)} ${item.packageUnit} • ${PricingCalculator.formatBrl(item.packagePrice)}",
+                    text = scanDetails.joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -421,6 +428,8 @@ private fun ScannedIngredientRow(
 
     if (editing) {
         var name by remember(item) { mutableStateOf(item.name) }
+        var brand by remember(item) { mutableStateOf(item.brand) }
+        var purchaseLocation by remember(item) { mutableStateOf(item.purchaseLocation) }
         var qtyText by remember(item) { mutableStateOf(PricingCalculator.formatQuantity(item.packageQuantity)) }
         var priceText by remember(item) { mutableStateOf(item.packagePrice.toString()) }
         var unit by remember(item) { mutableStateOf(MeasurementUnit.fromSymbol(item.packageUnit)) }
@@ -430,11 +439,28 @@ private fun ScannedIngredientRow(
             onDismissRequest = { editing = false },
             title = { Text("Ajustar Insumo Lido") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
                         label = { Text("Nome") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = brand,
+                        onValueChange = { brand = it },
+                        label = { Text("Marca (opcional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = purchaseLocation,
+                        onValueChange = { purchaseLocation = it },
+                        label = { Text("Onde foi comprado (opcional)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -485,6 +511,8 @@ private fun ScannedIngredientRow(
                             item.copy(
                                 name = name.trim().ifBlank { item.name },
                                 category = cat,
+                                brand = brand.trim(),
+                                purchaseLocation = purchaseLocation.trim(),
                                 packageQuantity = qtyText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.01) ?: item.packageQuantity,
                                 packageUnit = unit.symbol,
                                 packagePrice = priceText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: item.packagePrice

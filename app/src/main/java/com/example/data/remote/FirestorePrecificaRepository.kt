@@ -174,6 +174,8 @@ class FirestorePrecificaRepository(
             val uid = requireSignedInBakeryOwner(userId)
             val safeName = ingredient.name.trim().take(120).ifBlank { "Insumo" }
             val safeCat = ingredient.category.trim().take(60).ifBlank { "Outros" }
+            val safeBrand = ingredient.brand.trim().take(80)
+            val safeLocation = ingredient.purchaseLocation.trim().take(100)
             val safeQty = ingredient.packageQuantity.coerceAtLeast(0.0001)
             val safeUnit = MeasurementUnit.fromSymbol(ingredient.packageUnit).symbol
             val safePrice = ingredient.packagePrice.coerceAtLeast(0.0)
@@ -186,6 +188,8 @@ class FirestorePrecificaRepository(
                     "userId" to uid,
                     "name" to safeName,
                     "category" to safeCat,
+                    "brand" to safeBrand,
+                    "purchaseLocation" to safeLocation,
                     "packageQuantity" to safeQty,
                     "packageUnit" to safeUnit,
                     "packagePrice" to safePrice,
@@ -200,6 +204,8 @@ class FirestorePrecificaRepository(
                 val updates = mapOf(
                     "name" to safeName,
                     "category" to safeCat,
+                    "brand" to safeBrand,
+                    "purchaseLocation" to safeLocation,
                     "packageQuantity" to safeQty,
                     "packageUnit" to safeUnit,
                     "packagePrice" to safePrice,

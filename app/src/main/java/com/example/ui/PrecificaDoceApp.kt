@@ -355,8 +355,8 @@ fun PrecificaDoceApp(
                                     viewModel.saveScannedIngredients(items, onDone)
                                 },
                                 onResetReceiptScan = { viewModel.resetReceiptScan() },
-                                onSaveIngredient = { id, name, cat, qty, unit, price ->
-                                    viewModel.saveIngredient(id, name, cat, qty, unit, price)
+                                onSaveIngredient = { id, name, cat, brand, location, qty, unit, price ->
+                                    viewModel.saveIngredient(id, name, cat, brand, location, qty, unit, price)
                                 },
                                 onDeleteIngredient = { viewModel.deleteIngredient(it) },
                                 countUsages = { viewModel.countIngredientUsages(it) },
@@ -494,8 +494,8 @@ fun PrecificaDoceApp(
                                         navController.popBackStack()
                                     }
                                 },
-                                onSaveIngredient = { id, ingName, cat, qty, unit, price ->
-                                    viewModel.saveIngredient(id, ingName, cat, qty, unit, price)
+                                onSaveIngredient = { id, ingName, cat, brand, location, qty, unit, price ->
+                                    viewModel.saveIngredient(id, ingName, cat, brand, location, qty, unit, price)
                                 },
                                 onAddProductCategory = { viewModel.addProductCategory(it) },
                                 onRenameProductCategory = { oldName, newName -> viewModel.renameProductCategory(oldName, newName) },

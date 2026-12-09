@@ -558,6 +558,8 @@ class PrecificaViewModel(
         id: String = "",
         name: String,
         category: String,
+        brand: String = "",
+        purchaseLocation: String = "",
         packageQuantity: Double,
         packageUnit: String,
         packagePrice: Double
@@ -571,6 +573,8 @@ class PrecificaViewModel(
                     userId = ownerId,
                     name = name.trim(),
                     category = category,
+                    brand = brand.trim(),
+                    purchaseLocation = purchaseLocation.trim(),
                     packageQuantity = packageQuantity,
                     packageUnit = packageUnit,
                     packagePrice = packagePrice
@@ -998,6 +1002,8 @@ class PrecificaViewModel(
                         userId = ownerId,
                         name = item.name.trim(),
                         category = item.category,
+                        brand = item.brand.trim(),
+                        purchaseLocation = item.purchaseLocation.trim(),
                         packageQuantity = item.packageQuantity.coerceAtLeast(0.01),
                         packageUnit = item.packageUnit,
                         packagePrice = item.packagePrice.coerceAtLeast(0.0)
