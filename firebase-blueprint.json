@@ -387,6 +387,58 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "FinancialEntryDoc": {
+      "title": "FinancialEntryDoc",
+      "description": "Lançamento de receita ou despesa da confeitaria (diário ou mensal).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": {
+          "type": "string",
+          "enum": ["INCOME", "EXPENSE"],
+          "description": "INCOME para receita, EXPENSE para despesa."
+        },
+        "granularity": {
+          "type": "string",
+          "enum": ["DAILY", "MONTHLY"],
+          "description": "DAILY para lançamento dia a dia, MONTHLY para lançamento mensal."
+        },
+        "monthKey": {
+          "type": "string",
+          "description": "Mês de referência no formato yyyy-MM."
+        },
+        "entryDate": {
+          "type": "string",
+          "description": "Data do lançamento no formato yyyy-MM-dd (ou yyyy-MM-01 quando mensal)."
+        },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "amount": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Gerado via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "type",
+        "granularity",
+        "monthKey",
+        "entryDate",
+        "title",
+        "category",
+        "amount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -421,6 +473,10 @@
     "/users/{userId}/quote_items/{itemId}": {
       "schema": { "$ref": "#/entities/QuoteItemDoc" },
       "description": "Itens dos orçamentos de clientes."
+    },
+    "/users/{userId}/financial_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/FinancialEntryDoc" },
+      "description": "Lançamentos financeiros de receitas e despesas da confeitaria."
     }
   }
 }

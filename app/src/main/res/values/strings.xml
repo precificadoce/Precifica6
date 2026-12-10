@@ -4,6 +4,7 @@
     <string name="nav_products">Produtos</string>
     <string name="nav_ingredients">Insumos</string>
     <string name="nav_calculator">Calculadora</string>
+    <string name="nav_finance">Caixa</string>
     <string name="nav_settings">Ajustes</string>
     <string name="hero_banner_desc">Ilustração artesanal de confeitaria com brigadeiros e batedor</string>
     <string name="empty_products_desc">Ilustração de tigela e caderno de produtos de confeitaria</string>

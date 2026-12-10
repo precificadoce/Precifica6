@@ -168,6 +168,23 @@ class FirestorePrecificaRepository(
             .handleSnapshotErrors(userId, OperationType.GET, path)
     }
 
+    fun observeFinancialEntries(userId: String): Flow<List<CloudFinancialEntry>> {
+        val path = "users/$userId/financial_entries"
+        return userRoot(userId).collection("financial_entries")
+            .orderBy("entryDate", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(
+                    CloudFinancialEntry::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedWith(
+                    compareByDescending<CloudFinancialEntry> { it.entryDate }
+                        .thenByDescending { it.createdAt?.seconds ?: 0L }
+                )
+            }
+            .handleSnapshotErrors(userId, OperationType.LIST, path)
+    }
+
     suspend fun saveIngredient(userId: String, ingredient: CloudIngredient): Result<String> {
         var docPath = "users/$userId/ingredients"
         return try {
@@ -594,6 +611,106 @@ class FirestorePrecificaRepository(
             itemsSnap.documents.forEach { batch.delete(it.reference) }
             batch.delete(userRoot(uid).collection("quotes").document(quoteId))
             batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveFinancialEntry(userId: String, entry: CloudFinancialEntry): Result<String> {
+        var docPath = "users/$userId/financial_entries"
+        return try {
+            val uid = requireSignedInBakeryOwner(userId)
+            val safeType = if (entry.type == CloudFinancialEntry.TYPE_INCOME) {
+                CloudFinancialEntry.TYPE_INCOME
+            } else {
+                CloudFinancialEntry.TYPE_EXPENSE
+            }
+            val safeGranularity = if (entry.granularity == CloudFinancialEntry.GRANULARITY_MONTHLY) {
+                CloudFinancialEntry.GRANULARITY_MONTHLY
+            } else {
+                CloudFinancialEntry.GRANULARITY_DAILY
+            }
+            val monthRegex = Regex("^\\d{4}-(0[1-9]|1[0-2])$")
+            val dateRegex = Regex("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$")
+            val safeMonthKey = when {
+                monthRegex.matches(entry.monthKey.trim()) -> entry.monthKey.trim()
+                dateRegex.matches(entry.entryDate.trim()) -> entry.entryDate.trim().take(7)
+                else -> throw IllegalArgumentException("Mês de referência inválido.")
+            }
+            val safeEntryDate = if (safeGranularity == CloudFinancialEntry.GRANULARITY_MONTHLY) {
+                "$safeMonthKey-01"
+            } else {
+                val candidate = entry.entryDate.trim()
+                require(dateRegex.matches(candidate) && candidate.startsWith("$safeMonthKey-")) {
+                    "Data do lançamento inválida."
+                }
+                candidate
+            }
+            val defaultTitle = if (safeType == CloudFinancialEntry.TYPE_INCOME) {
+                "Receita do mês"
+            } else {
+                "Despesa"
+            }
+            val safeTitle = entry.title.trim().take(120).ifBlank { defaultTitle }
+            val safeCategory = entry.category.trim().take(60).ifBlank { "Outros" }
+            val safeAmount = entry.amount
+            require(safeAmount > 0.0) { "Informe um valor maior que zero." }
+            val safeNotes = entry.notes.trim().take(500)
+
+            val col = userRoot(uid).collection("financial_entries")
+            if (entry.id.isBlank()) {
+                val docRef = col.document()
+                docPath = docRef.path
+                val payload = mapOf(
+                    "userId" to uid,
+                    "type" to safeType,
+                    "granularity" to safeGranularity,
+                    "monthKey" to safeMonthKey,
+                    "entryDate" to safeEntryDate,
+                    "title" to safeTitle,
+                    "category" to safeCategory,
+                    "amount" to safeAmount,
+                    "notes" to safeNotes,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+                Result.success(docRef.id)
+            } else {
+                val docRef = col.document(entry.id)
+                docPath = docRef.path
+                val updates = mapOf(
+                    "type" to safeType,
+                    "granularity" to safeGranularity,
+                    "monthKey" to safeMonthKey,
+                    "entryDate" to safeEntryDate,
+                    "title" to safeTitle,
+                    "category" to safeCategory,
+                    "amount" to safeAmount,
+                    "notes" to safeNotes,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updates).await()
+                Result.success(docRef.id)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteFinancialEntry(userId: String, entryId: String): Result<Unit> {
+        val docPath = "users/$userId/financial_entries/$entryId"
+        return try {
+            val uid = requireSignedInBakeryOwner(userId)
+            require(entryId.isNotBlank()) { "ID de lançamento inválido." }
+            userRoot(uid).collection("financial_entries").document(entryId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

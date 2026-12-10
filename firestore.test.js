@@ -129,6 +129,23 @@ function validInvitePayload(ownerUid, ownerEmail, memberEmail, created, updated 
   };
 }
 
+function validFinancialEntryPayload(uid, created, overrides = {}) {
+  return {
+    userId: uid,
+    type: "EXPENSE",
+    granularity: "DAILY",
+    monthKey: "2026-12",
+    entryDate: "2026-12-10",
+    title: "Compra de chocolates",
+    category: "Insumos",
+    amount: 145.5,
+    notes: "Atacadão",
+    createdAt: created,
+    updatedAt: created,
+    ...overrides,
+  };
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -533,5 +550,104 @@ test("Schema hardening: rejects ghost fields, id field in payload, immutable cre
       ...validRecipePayload(ALICE_UID, created),
       photoPath: "data:image/jpeg;base64," + "C".repeat(260001),
     })
+  );
+});
+
+test("Financial entries (Caixa): owner and shared member CRUD, validation rules, and cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: BOB_EMAIL, email_verified: true }).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, { email: CHARLIE_EMAIL, email_verified: true }).firestore();
+  const created = new Date(Date.now() - 10000);
+  const updated = new Date(Date.now() - 1000);
+
+  // Valid daily expense
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_exp_1").set(
+      validFinancialEntryPayload(ALICE_UID, created)
+    )
+  );
+
+  // Valid monthly income without notes field
+  const monthlyIncome = validFinancialEntryPayload(ALICE_UID, created, {
+    type: "INCOME",
+    granularity: "MONTHLY",
+    monthKey: "2026-12",
+    entryDate: "2026-12-01",
+    title: "Faturamento Encomendas",
+    category: "Encomendas",
+    amount: 4850.0,
+  });
+  delete monthlyIncome.notes;
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_inc_1").set(monthlyIncome)
+  );
+
+  // Owner updates expense to monthly
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_exp_1").update({
+      granularity: "MONTHLY",
+      entryDate: "2026-12-01",
+      amount: 320.0,
+      updatedAt: updated,
+    })
+  );
+
+  // Validation rejections: amount <= 0, invalid type/granularity, mismatched monthKey/entryDate, immutable createdAt
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_bad_amt").set(
+      validFinancialEntryPayload(ALICE_UID, created, { amount: 0 })
+    )
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_bad_type").set(
+      validFinancialEntryPayload(ALICE_UID, created, { type: "TRANSFER" })
+    )
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_bad_date").set(
+      validFinancialEntryPayload(ALICE_UID, created, { monthKey: "2026-12", entryDate: "2026-11-10" })
+    )
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_exp_1").update({
+      createdAt: updated,
+      updatedAt: updated,
+    })
+  );
+
+  // Uninvited Bob & Charlie are blocked
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("financial_entries").get());
+  await assertFails(charlieDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_exp_1").delete());
+
+  // Shared member Bob gets access after accepting invite
+  await assertSucceeds(
+    aliceDb.collection("bakery_invites").doc("inv_bob_fin").set(
+      validInvitePayload(ALICE_UID, ALICE_EMAIL, BOB_EMAIL, created)
+    )
+  );
+  const acceptBatch = bobDb.batch();
+  acceptBatch.set(bobDb.collection("users").doc(ALICE_UID).collection("members").doc(BOB_UID), {
+    ownerUid: ALICE_UID,
+    memberUid: BOB_UID,
+    memberEmail: BOB_EMAIL,
+    inviteId: "inv_bob_fin",
+    createdAt: updated,
+    updatedAt: updated,
+  });
+  acceptBatch.update(bobDb.collection("bakery_invites").doc("inv_bob_fin"), {
+    memberUid: BOB_UID,
+    status: "ACCEPTED",
+    updatedAt: updated,
+  });
+  await assertSucceeds(acceptBatch.commit());
+
+  await assertSucceeds(bobDb.collection("users").doc(ALICE_UID).collection("financial_entries").get());
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_bob_1").set(
+      validFinancialEntryPayload(ALICE_UID, updated, { title: "Embalagens Bob", category: "Embalagens" })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_exp_1").delete()
   );
 });

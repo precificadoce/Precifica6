@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Calculate
@@ -77,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.remote.CloudBakeryInvite
+import com.example.data.remote.CloudFinancialEntry
 import com.example.domain.PricingCalculator
 import com.example.ui.components.CostBarLegend
 import com.example.ui.components.CostStackedBar
@@ -97,6 +99,7 @@ fun DashboardScreen(
     onOpenCalculator: () -> Unit,
     onOpenQuotes: () -> Unit,
     onOpenProducts: () -> Unit,
+    onOpenFinance: () -> Unit = {},
     onOpenProductDetail: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAiAdvisor: (String?) -> Unit = {},
@@ -338,6 +341,102 @@ fun DashboardScreen(
                     Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Simular", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        item {
+            val currentMonthKey = remember { currentMonthKeyNow() }
+            val monthEntries = remember(uiState.financialEntries, currentMonthKey) {
+                uiState.financialEntries.filter { it.monthKey == currentMonthKey }
+            }
+            val monthIncome = remember(monthEntries) {
+                monthEntries.filter { it.type == CloudFinancialEntry.TYPE_INCOME }.sumOf { it.amount }
+            }
+            val monthExpense = remember(monthEntries) {
+                monthEntries.filter { it.type == CloudFinancialEntry.TYPE_EXPENSE }.sumOf { it.amount }
+            }
+            val monthBalance = monthIncome - monthExpense
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable { onOpenFinance() }
+                    .testTag("dashboard_finance_card"),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.tertiaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Caixa • ${formatMonthLabel(currentMonthKey)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Receitas do mês e despesas do dia a dia",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Abrir aba Caixa",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("Receitas", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            MoneyText(amount = monthIncome, fontSize = 14.sp, color = MaterialTheme.colorScheme.tertiary)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Despesas", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            MoneyText(amount = monthExpense, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Saldo", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            MoneyText(
+                                amount = monthBalance,
+                                fontSize = 15.sp,
+                                color = if (monthBalance >= 0.0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
                 }
             }
         }

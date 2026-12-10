@@ -192,6 +192,22 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidFinancialEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.type in ['INCOME', 'EXPENSE'] &&
+             data.granularity in ['DAILY', 'MONTHLY'] &&
+             data.monthKey is string && data.monthKey.matches('^\\d{4}-(0[1-9]|1[0-2])$') &&
+             data.entryDate is string &&
+             data.entryDate.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$') &&
+             data.entryDate[0:7] == data.monthKey &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             isPosNumber(data.amount) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // Top-level Shared Access Invites ("Quem pode acessar")
     match /bakery_invites/{inviteId} {
       allow list: if isSignedIn() && (
@@ -467,6 +483,32 @@ service cloud.firestore {
                          'unitCost', 'unitPrice', 'updatedAt'
                        ]);
       allow delete: if hasBakeryAccess(userId) && isValidId(itemId);
+    }
+
+    match /users/{userId}/financial_entries/{entryId} {
+      allow list: if hasBakeryAccess(userId);
+      allow get: if hasBakeryAccess(userId) && isValidId(entryId);
+      allow create: if hasBakeryAccess(userId) &&
+                       isValidId(entryId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'type', 'granularity', 'monthKey', 'entryDate',
+                         'title', 'category', 'amount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'type', 'granularity', 'monthKey', 'entryDate',
+                         'title', 'category', 'amount', 'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidFinancialEntry(incoming(), userId);
+      allow update: if hasBakeryAccess(userId) &&
+                       isValidId(entryId) &&
+                       isValidFinancialEntry(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'type', 'granularity', 'monthKey', 'entryDate',
+                         'title', 'category', 'amount', 'notes', 'updatedAt'
+                       ]);
+      allow delete: if hasBakeryAccess(userId) && isValidId(entryId);
     }
   }
 }

@@ -16,6 +16,7 @@ import com.example.data.local.PrecificaDoceDatabase
 import com.example.data.preferences.BusinessSettings
 import com.example.data.preferences.BusinessSettingsRepository
 import com.example.data.remote.CloudBakeryInvite
+import com.example.data.remote.CloudFinancialEntry
 import com.example.data.remote.CloudIngredient
 import com.example.data.remote.CloudQuote
 import com.example.data.remote.CloudQuoteItem
@@ -73,6 +74,7 @@ data class PrecificaUiState(
     val recipes: List<PricedRecipe> = emptyList(),
     val ingredients: List<CloudIngredient> = emptyList(),
     val quotes: List<PricedQuote> = emptyList(),
+    val financialEntries: List<CloudFinancialEntry> = emptyList(),
     val settings: BusinessSettings = BusinessSettings(),
     val averageMarginPercent: Double = 0.0,
     val userEmail: String? = null,
@@ -251,6 +253,15 @@ class PrecificaViewModel(
             }
     }
 
+    private val financialEntriesStream = activeOwnerIdState.flatMapLatest { ownerId ->
+        cloudRepository.observeFinancialEntries(ownerId)
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleSharedStreamFailure(ownerId, "caixa", e)
+                emit(emptyList())
+            }
+    }
+
     private val cloudSettingsStream = activeOwnerIdState.flatMapLatest { ownerId ->
         cloudRepository.observeSettings(ownerId)
             .catch { e ->
@@ -283,6 +294,7 @@ class PrecificaViewModel(
         recipesStream,
         ingredientsStream,
         quotesStream,
+        financialEntriesStream,
         cloudSettingsStream,
         settingsRepository.settingsFlow,
         activeOwnerIdState,
@@ -297,15 +309,17 @@ class PrecificaViewModel(
         val ingredientList = values[1] as List<CloudIngredient>
         @Suppress("UNCHECKED_CAST")
         val quoteList = values[2] as List<CloudQuoteWithItems>
-        val cloudSettings = values[3] as com.example.data.remote.CloudBusinessSettings?
-        val localSettings = values[4] as BusinessSettings
-        val activeOwnerId = (values[5] as String).ifBlank { currentUserId }
         @Suppress("UNCHECKED_CAST")
-        val outgoingInvites = values[6] as List<CloudBakeryInvite>
+        val financialEntryList = values[3] as List<CloudFinancialEntry>
+        val cloudSettings = values[4] as com.example.data.remote.CloudBusinessSettings?
+        val localSettings = values[5] as BusinessSettings
+        val activeOwnerId = (values[6] as String).ifBlank { currentUserId }
         @Suppress("UNCHECKED_CAST")
-        val incomingInvites = values[7] as List<CloudBakeryInvite>
-        val syncError = values[8] as String?
-        val isSharingBusy = values[9] as Boolean
+        val outgoingInvites = values[7] as List<CloudBakeryInvite>
+        @Suppress("UNCHECKED_CAST")
+        val incomingInvites = values[8] as List<CloudBakeryInvite>
+        val syncError = values[9] as String?
+        val isSharingBusy = values[10] as Boolean
 
         val isShared = activeOwnerId != currentUserId
         val activeSharedInvite = if (isShared) {
@@ -350,6 +364,7 @@ class PrecificaViewModel(
             recipes = pricedRecipes,
             ingredients = ingredientList,
             quotes = pricedQuotes,
+            financialEntries = financialEntryList,
             settings = effectiveSettings,
             averageMarginPercent = avgMargin,
             userEmail = userEmail,
@@ -704,6 +719,55 @@ class PrecificaViewModel(
                 .onSuccess { _feedbackMessage.value = "Orçamento removido." }
                 .onFailure { err ->
                     _feedbackMessage.value = "Erro ao remover orçamento: ${err.localizedMessage ?: "tente novamente"}"
+                }
+        }
+    }
+
+    fun saveFinancialEntry(
+        id: String = "",
+        type: String,
+        granularity: String,
+        monthKey: String,
+        entryDate: String,
+        title: String,
+        category: String,
+        amount: Double,
+        notes: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val ownerId = targetBakeryOwnerId()
+        viewModelScope.launch {
+            cloudRepository.saveFinancialEntry(
+                userId = ownerId,
+                entry = CloudFinancialEntry(
+                    id = id,
+                    userId = ownerId,
+                    type = type,
+                    granularity = granularity,
+                    monthKey = monthKey,
+                    entryDate = entryDate,
+                    title = title,
+                    category = category,
+                    amount = amount,
+                    notes = notes
+                )
+            ).onSuccess {
+                val label = if (type == CloudFinancialEntry.TYPE_INCOME) "Receita" else "Despesa"
+                _feedbackMessage.value = if (id.isBlank()) "$label registrada!" else "$label atualizada!"
+                onSaved()
+            }.onFailure { err ->
+                _feedbackMessage.value = "Erro ao salvar lançamento: ${err.localizedMessage ?: "tente novamente"}"
+            }
+        }
+    }
+
+    fun deleteFinancialEntry(entryId: String) {
+        val ownerId = targetBakeryOwnerId()
+        viewModelScope.launch {
+            cloudRepository.deleteFinancialEntry(ownerId, entryId)
+                .onSuccess { _feedbackMessage.value = "Lançamento removido." }
+                .onFailure { err ->
+                    _feedbackMessage.value = "Erro ao remover lançamento: ${err.localizedMessage ?: "tente novamente"}"
                 }
         }
     }

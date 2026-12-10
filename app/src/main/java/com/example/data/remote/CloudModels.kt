@@ -188,3 +188,47 @@ data class CloudBakeryMember(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CloudFinancialEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val type: String = TYPE_EXPENSE,
+    val granularity: String = GRANULARITY_DAILY,
+    val monthKey: String = "",
+    val entryDate: String = "",
+    val title: String = "",
+    val category: String = "Outros",
+    val amount: Double = 0.0,
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        const val TYPE_INCOME = "INCOME"
+        const val TYPE_EXPENSE = "EXPENSE"
+        const val GRANULARITY_DAILY = "DAILY"
+        const val GRANULARITY_MONTHLY = "MONTHLY"
+
+        val INCOME_CATEGORIES = listOf(
+            "Vendas do Mês",
+            "Encomendas",
+            "Vendas Balcão",
+            "Delivery / Apps",
+            "Bolos e Festas",
+            "Outros"
+        )
+
+        val EXPENSE_CATEGORIES = listOf(
+            "Insumos",
+            "Embalagens",
+            "Gás / Energia",
+            "Entregas / Frete",
+            "Taxas / Anúncios",
+            "Equipamentos",
+            "Outros"
+        )
+    }
+}
+

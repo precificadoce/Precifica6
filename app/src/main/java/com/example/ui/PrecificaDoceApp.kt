@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Home
@@ -18,6 +20,7 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
@@ -60,6 +63,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.ui.components.PricingAdvisorDialog
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.FinanceScreen
 import com.example.ui.screens.IngredientsScreen
 import com.example.ui.screens.QuickCalculatorScreen
 import com.example.ui.screens.QuotesScreen
@@ -74,6 +78,7 @@ object NavRoutes {
     const val PRODUCTS = "products"
     const val QUOTES = "quotes"
     const val INGREDIENTS = "ingredients"
+    const val FINANCE = "finance"
     const val CALCULATOR = "calculator"
     const val SETTINGS = "settings"
     const val PRODUCT_DETAIL = "product_detail/{productId}"
@@ -96,7 +101,11 @@ private val TOP_DESTINATIONS = listOf(
     TopLevelDestination(NavRoutes.PRODUCTS, "Produtos", Icons.Filled.RestaurantMenu, Icons.Outlined.RestaurantMenu),
     TopLevelDestination(NavRoutes.QUOTES, "Orçamentos", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
     TopLevelDestination(NavRoutes.INGREDIENTS, "Insumos", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
-    TopLevelDestination(NavRoutes.CALCULATOR, "Calcular", Icons.Filled.Calculate, Icons.Outlined.Calculate)
+    TopLevelDestination(NavRoutes.FINANCE, "Caixa", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet)
+)
+
+private val RAIL_DESTINATIONS = TOP_DESTINATIONS + TopLevelDestination(
+    NavRoutes.CALCULATOR, "Calcular", Icons.Filled.Calculate, Icons.Outlined.Calculate
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,6 +125,7 @@ fun PrecificaDoceApp(
     val snackbarHostState = remember { SnackbarHostState() }
     var openIngredientDialogTrigger by remember { mutableIntStateOf(0) }
     var openQuoteDialogTrigger by remember { mutableIntStateOf(0) }
+    var openFinanceDialogTrigger by remember { mutableIntStateOf(0) }
     var showAdvisorDialog by remember { mutableStateOf(false) }
     var pendingAdvisorPrompt by remember { mutableStateOf<String?>(null) }
 
@@ -134,7 +144,7 @@ fun PrecificaDoceApp(
         NavRoutes.PRODUCTS,
         NavRoutes.QUOTES,
         NavRoutes.INGREDIENTS,
-        NavRoutes.CALCULATOR
+        NavRoutes.FINANCE
     )
 
     fun navigateTopLevel(route: String) {
@@ -154,17 +164,39 @@ fun PrecificaDoceApp(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                if (showTopLevelChrome && currentRoute != NavRoutes.HOME) {
+                if ((showTopLevelChrome && currentRoute != NavRoutes.HOME) || currentRoute == NavRoutes.CALCULATOR) {
                     val title = when (currentRoute) {
                         NavRoutes.PRODUCTS -> "Produtos & Precificação"
                         NavRoutes.QUOTES -> "Orçamentos de Clientes"
                         NavRoutes.INGREDIENTS -> "Catálogo de Insumos"
+                        NavRoutes.FINANCE -> "Caixa • Receitas e Despesas"
                         NavRoutes.CALCULATOR -> "Calculadora Rápida"
                         else -> "PrecificaDoce"
                     }
                     TopAppBar(
-                        title = { Text(title) },
+                        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        navigationIcon = {
+                            if (currentRoute == NavRoutes.CALCULATOR && !useNavigationRail) {
+                                IconButton(
+                                    onClick = { navController.popBackStack() },
+                                    modifier = Modifier.testTag("calculator_back_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Voltar"
+                                    )
+                                }
+                            }
+                        },
                         actions = {
+                            if (currentRoute != NavRoutes.CALCULATOR) {
+                                IconButton(
+                                    onClick = { navController.navigate(NavRoutes.CALCULATOR) { launchSingleTop = true } },
+                                    modifier = Modifier.testTag("topbar_calculator_btn")
+                                ) {
+                                    Icon(Icons.Outlined.Calculate, contentDescription = "Calculadora Rápida")
+                                }
+                            }
                             IconButton(
                                 onClick = { navController.navigate(NavRoutes.SETTINGS) },
                                 modifier = Modifier.testTag("topbar_settings_btn")
@@ -235,6 +267,16 @@ fun PrecificaDoceApp(
                             Icon(Icons.Default.Add, contentDescription = "Novo insumo")
                         }
                     }
+                    NavRoutes.FINANCE -> {
+                        FloatingActionButton(
+                            onClick = { openFinanceDialogTrigger += 1 },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.testTag("fab_new_financial_entry")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Novo lançamento no caixa")
+                        }
+                    }
                 }
             }
         ) { innerPadding ->
@@ -243,9 +285,9 @@ fun PrecificaDoceApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (showTopLevelChrome && useNavigationRail) {
+                if ((showTopLevelChrome || currentRoute == NavRoutes.CALCULATOR) && useNavigationRail) {
                     NavigationRail(modifier = Modifier.fillMaxHeight()) {
-                        TOP_DESTINATIONS.forEach { dest ->
+                        RAIL_DESTINATIONS.forEach { dest ->
                             val selected = currentRoute == dest.route
                             NavigationRailItem(
                                 selected = selected,
@@ -288,9 +330,12 @@ fun PrecificaDoceApp(
                                     navigateTopLevel(NavRoutes.INGREDIENTS)
                                     openIngredientDialogTrigger += 1
                                 },
-                                onOpenCalculator = { navigateTopLevel(NavRoutes.CALCULATOR) },
+                                onOpenCalculator = {
+                                    navController.navigate(NavRoutes.CALCULATOR) { launchSingleTop = true }
+                                },
                                 onOpenQuotes = { navigateTopLevel(NavRoutes.QUOTES) },
                                 onOpenProducts = { navigateTopLevel(NavRoutes.PRODUCTS) },
+                                onOpenFinance = { navigateTopLevel(NavRoutes.FINANCE) },
                                 onOpenProductDetail = { id -> navController.navigate(NavRoutes.productDetail(id)) },
                                 onOpenSettings = { navController.navigate(NavRoutes.SETTINGS) },
                                 onOpenAiAdvisor = { prompt ->
@@ -365,6 +410,28 @@ fun PrecificaDoceApp(
                                 onRenameCategory = { oldName, newName -> viewModel.renameIngredientCategory(oldName, newName) },
                                 onDeleteCategory = { viewModel.deleteIngredientCategory(it) },
                                 openCreateTrigger = openIngredientDialogTrigger
+                            )
+                        }
+
+                        composable(NavRoutes.FINANCE) {
+                            FinanceScreen(
+                                entries = uiState.financialEntries,
+                                openCreateTrigger = openFinanceDialogTrigger,
+                                onSaveEntry = { id, type, granularity, monthKey, entryDate, title, category, amount, notes, onSaved ->
+                                    viewModel.saveFinancialEntry(
+                                        id = id,
+                                        type = type,
+                                        granularity = granularity,
+                                        monthKey = monthKey,
+                                        entryDate = entryDate,
+                                        title = title,
+                                        category = category,
+                                        amount = amount,
+                                        notes = notes,
+                                        onSaved = onSaved
+                                    )
+                                },
+                                onDeleteEntry = { viewModel.deleteFinancialEntry(it) }
                             )
                         }
 
