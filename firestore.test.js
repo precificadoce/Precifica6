@@ -644,7 +644,22 @@ test("Financial entries (Caixa): owner and shared member CRUD, validation rules,
   await assertSucceeds(bobDb.collection("users").doc(ALICE_UID).collection("financial_entries").get());
   await assertSucceeds(
     bobDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_bob_1").set(
-      validFinancialEntryPayload(ALICE_UID, updated, { title: "Embalagens Bob", category: "Embalagens" })
+      validFinancialEntryPayload(ALICE_UID, updated, {
+        title: "Embalagens Bob",
+        category: "Embalagens",
+        ingredientId: "ing_1",
+        packageQuantity: 395.0,
+        packageUnit: "g",
+        brand: "Moça",
+        purchaseLocation: "Atacadão",
+      })
+    )
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_bad_unit").set(
+      validFinancialEntryPayload(ALICE_UID, created, {
+        packageUnit: "caixote",
+      })
     )
   );
   await assertSucceeds(

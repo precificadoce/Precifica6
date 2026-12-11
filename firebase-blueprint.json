@@ -415,6 +415,15 @@
         "title": { "type": "string" },
         "category": { "type": "string" },
         "amount": { "type": "number" },
+        "ingredientId": { "type": "string", "description": "ID do insumo vinculado (opcional)." },
+        "packageQuantity": { "type": "number", "description": "Quantidade da embalagem comprada (opcional)." },
+        "packageUnit": {
+          "type": "string",
+          "enum": ["g", "kg", "ml", "L", "un"],
+          "description": "Unidade da embalagem comprada (opcional)."
+        },
+        "brand": { "type": "string", "description": "Marca do produto comprado (opcional)." },
+        "purchaseLocation": { "type": "string", "description": "Local onde o produto foi comprado (opcional)." },
         "notes": { "type": "string" },
         "createdAt": {
           "type": "string",

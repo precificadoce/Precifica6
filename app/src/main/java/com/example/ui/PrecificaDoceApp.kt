@@ -416,8 +416,23 @@ fun PrecificaDoceApp(
                         composable(NavRoutes.FINANCE) {
                             FinanceScreen(
                                 entries = uiState.financialEntries,
+                                ingredients = uiState.ingredients,
+                                ingredientCategories = uiState.settings.ingredientCategories,
                                 openCreateTrigger = openFinanceDialogTrigger,
-                                onSaveEntry = { id, type, granularity, monthKey, entryDate, title, category, amount, notes, onSaved ->
+                                onSaveIngredient = { name, cat, brand, location, qty, unit, price, onSaved ->
+                                    viewModel.saveIngredient(
+                                        id = "",
+                                        name = name,
+                                        category = cat,
+                                        brand = brand,
+                                        purchaseLocation = location,
+                                        packageQuantity = qty,
+                                        packageUnit = unit,
+                                        packagePrice = price,
+                                        onSaved = onSaved
+                                    )
+                                },
+                                onSaveEntry = { id, type, granularity, monthKey, entryDate, title, category, amount, ingredientId, packageQty, packageUnit, brand, purchaseLocation, notes, ingredientToUpdate, onSaved ->
                                     viewModel.saveFinancialEntry(
                                         id = id,
                                         type = type,
@@ -427,7 +442,13 @@ fun PrecificaDoceApp(
                                         title = title,
                                         category = category,
                                         amount = amount,
+                                        ingredientId = ingredientId,
+                                        packageQuantity = packageQty,
+                                        packageUnit = packageUnit,
+                                        brand = brand,
+                                        purchaseLocation = purchaseLocation,
                                         notes = notes,
+                                        ingredientToUpdate = ingredientToUpdate,
                                         onSaved = onSaved
                                     )
                                 },

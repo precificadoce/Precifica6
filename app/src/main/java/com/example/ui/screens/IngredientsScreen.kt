@@ -374,7 +374,7 @@ fun IngredientFormDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Novo Insumo" else "Editar Insumo") },
+        title = { Text(if (initial == null || initial.id.isBlank()) "Novo Insumo" else "Editar Insumo") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

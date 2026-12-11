@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,8 +32,11 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
@@ -40,6 +45,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,7 +63,6 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,12 +77,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.remote.CloudFinancialEntry
+import com.example.data.remote.CloudIngredient
+import com.example.domain.MeasurementUnit
 import com.example.domain.PricingCalculator
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MoneyText
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
 
 private enum class FinanceViewMode { LIST, TABLE }
 private enum class FinanceTypeFilter { ALL, INCOME, EXPENSE }
@@ -89,10 +97,39 @@ private data class CategoryAggregate(
     val total: Double
 )
 
+private data class PendingFinancialSave(
+    val id: String,
+    val type: String,
+    val granularity: String,
+    val monthKey: String,
+    val entryDate: String,
+    val title: String,
+    val category: String,
+    val amount: Double,
+    val ingredientId: String?,
+    val packageQuantity: Double?,
+    val packageUnit: String?,
+    val brand: String,
+    val purchaseLocation: String,
+    val notes: String
+)
+
 @Composable
 fun FinanceScreen(
     entries: List<CloudFinancialEntry>,
+    ingredients: List<CloudIngredient> = emptyList(),
+    ingredientCategories: List<String> = emptyList(),
     openCreateTrigger: Int,
+    onSaveIngredient: (
+        name: String,
+        category: String,
+        brand: String,
+        purchaseLocation: String,
+        packageQuantity: Double,
+        packageUnit: String,
+        packagePrice: Double,
+        onSaved: (CloudIngredient) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onSaveEntry: (
         id: String,
         type: String,
@@ -102,7 +139,13 @@ fun FinanceScreen(
         title: String,
         category: String,
         amount: Double,
+        ingredientId: String?,
+        packageQuantity: Double?,
+        packageUnit: String?,
+        brand: String,
+        purchaseLocation: String,
         notes: String,
+        ingredientToUpdate: CloudIngredient?,
         onSaved: () -> Unit
     ) -> Unit,
     onDeleteEntry: (String) -> Unit,
@@ -310,12 +353,31 @@ fun FinanceScreen(
     if (showDialog) {
         FinancialEntryDialog(
             existing = editingEntry,
+            ingredients = ingredients,
+            ingredientCategories = ingredientCategories,
             initialType = editingEntry?.type ?: defaultDialogType,
             initialMonthKey = editingEntry?.monthKey?.takeIf { it.isNotBlank() } ?: selectedMonthKey,
+            onSaveIngredient = onSaveIngredient,
             onDismiss = { showDialog = false },
-            onSave = { id, type, granularity, monthKey, entryDate, title, category, amount, notes ->
-                onSaveEntry(id, type, granularity, monthKey, entryDate, title, category, amount, notes) {
-                    selectedMonthKey = monthKey
+            onSave = { pendingSave, ingredientToUpdate ->
+                onSaveEntry(
+                    pendingSave.id,
+                    pendingSave.type,
+                    pendingSave.granularity,
+                    pendingSave.monthKey,
+                    pendingSave.entryDate,
+                    pendingSave.title,
+                    pendingSave.category,
+                    pendingSave.amount,
+                    pendingSave.ingredientId,
+                    pendingSave.packageQuantity,
+                    pendingSave.packageUnit,
+                    pendingSave.brand,
+                    pendingSave.purchaseLocation,
+                    pendingSave.notes,
+                    ingredientToUpdate
+                ) {
+                    selectedMonthKey = pendingSave.monthKey
                     showDialog = false
                 }
             }
@@ -663,6 +725,18 @@ private fun FinancialEntryCard(
         formatDailyDateBr(entry.entryDate)
     }
 
+    val metaLine = remember(entry) {
+        buildList {
+            val qty = entry.packageQuantity
+            val unit = entry.packageUnit
+            if (qty != null && qty > 0.0 && !unit.isNullOrBlank()) {
+                add("${PricingCalculator.formatQuantity(qty)} $unit")
+            }
+            if (entry.brand.isNotBlank()) add("Marca: ${entry.brand}")
+            if (entry.purchaseLocation.isNotBlank()) add("Local: ${entry.purchaseLocation}")
+        }.joinToString("  •  ")
+    }
+
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
@@ -733,6 +807,15 @@ private fun FinancialEntryCard(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
+                }
+                if (metaLine.isNotBlank()) {
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 if (entry.notes.isNotBlank()) {
                     Text(
@@ -1000,6 +1083,16 @@ private fun MonthlyLedgerTableCard(
                 } else {
                     formatShortDayMonth(entry.entryDate)
                 }
+                val subDetails = buildList {
+                    add(entry.category)
+                    val qty = entry.packageQuantity
+                    val unit = entry.packageUnit
+                    if (qty != null && qty > 0.0 && !unit.isNullOrBlank()) {
+                        add("${PricingCalculator.formatQuantity(qty)}$unit")
+                    }
+                    if (entry.purchaseLocation.isNotBlank()) add(entry.purchaseLocation)
+                }.joinToString(" • ")
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1022,7 +1115,7 @@ private fun MonthlyLedgerTableCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = entry.category,
+                            text = subDetails,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1052,20 +1145,22 @@ private fun MonthlyLedgerTableCard(
 @Composable
 private fun FinancialEntryDialog(
     existing: CloudFinancialEntry?,
+    ingredients: List<CloudIngredient>,
+    ingredientCategories: List<String>,
     initialType: String,
     initialMonthKey: String,
-    onDismiss: () -> Unit,
-    onSave: (
-        id: String,
-        type: String,
-        granularity: String,
-        monthKey: String,
-        entryDate: String,
-        title: String,
+    onSaveIngredient: (
+        name: String,
         category: String,
-        amount: Double,
-        notes: String
-    ) -> Unit
+        brand: String,
+        purchaseLocation: String,
+        packageQuantity: Double,
+        packageUnit: String,
+        packagePrice: Double,
+        onSaved: (CloudIngredient) -> Unit
+    ) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (PendingFinancialSave, CloudIngredient?) -> Unit
 ) {
     val isEditing = existing != null
     var entryType by remember { mutableStateOf(existing?.type ?: initialType) }
@@ -1086,6 +1181,18 @@ private fun FinancialEntryDialog(
     var selectedMonthKey by remember {
         mutableStateOf(existing?.monthKey?.takeIf { it.length == 7 } ?: initialMonthKey)
     }
+
+    val initialMatchedIngredient = remember(existing, ingredients) {
+        when {
+            existing == null -> null
+            !existing.ingredientId.isNullOrBlank() -> ingredients.firstOrNull { it.id == existing.ingredientId }
+            else -> ingredients.firstOrNull { it.name.trim().equals(existing.title.trim(), ignoreCase = true) }
+        }
+    }
+
+    var linkedIngredientId by remember {
+        mutableStateOf(existing?.ingredientId?.takeIf { it.isNotBlank() } ?: initialMatchedIngredient?.id)
+    }
     var title by remember { mutableStateOf(existing?.title.orEmpty()) }
     var category by remember {
         mutableStateOf(
@@ -1096,11 +1203,44 @@ private fun FinancialEntryDialog(
             }
         )
     }
+    var qtyText by remember {
+        mutableStateOf(
+            existing?.packageQuantity?.let { PricingCalculator.formatQuantity(it) }
+                ?: initialMatchedIngredient?.packageQuantity?.let { PricingCalculator.formatQuantity(it) }
+                ?: ""
+        )
+    }
+    var selectedUnit by remember {
+        mutableStateOf(
+            MeasurementUnit.fromSymbol(
+                existing?.packageUnit
+                    ?: initialMatchedIngredient?.packageUnit
+                    ?: "g"
+            )
+        )
+    }
+    var brand by remember {
+        mutableStateOf(
+            existing?.brand?.takeIf { it.isNotBlank() }
+                ?: initialMatchedIngredient?.brand
+                ?: ""
+        )
+    }
+    var purchaseLocation by remember {
+        mutableStateOf(
+            existing?.purchaseLocation?.takeIf { it.isNotBlank() }
+                ?: initialMatchedIngredient?.purchaseLocation
+                ?: ""
+        )
+    }
     var amountText by remember {
         mutableStateOf(existing?.amount?.let { formatEditableAmount(it) }.orEmpty())
     }
     var notes by remember { mutableStateOf(existing?.notes.orEmpty()) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showIngredientPicker by remember { mutableStateOf(false) }
+    var showCreateIngredientDialog by remember { mutableStateOf(false) }
+    var priceChangePrompt by remember { mutableStateOf<Pair<PendingFinancialSave, CloudIngredient>?>(null) }
 
     val availableCategories = if (entryType == CloudFinancialEntry.TYPE_INCOME) {
         CloudFinancialEntry.INCOME_CATEGORIES
@@ -1109,6 +1249,42 @@ private fun FinancialEntryDialog(
     }
 
     val parsedAmount = amountText.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val parsedQty = qtyText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+
+    val linkedIngredient = remember(linkedIngredientId, title, ingredients, entryType) {
+        if (entryType != CloudFinancialEntry.TYPE_EXPENSE) null
+        else {
+            linkedIngredientId?.let { id -> ingredients.firstOrNull { it.id == id } }
+                ?: ingredients.firstOrNull { it.name.trim().equals(title.trim(), ignoreCase = true) }
+        }
+    }
+
+    val matchingSuggestions = remember(title, ingredients, linkedIngredient, entryType) {
+        if (entryType != CloudFinancialEntry.TYPE_EXPENSE || title.trim().length < 2) {
+            emptyList()
+        } else {
+            ingredients.filter {
+                it.id != linkedIngredient?.id &&
+                    (it.name.contains(title.trim(), ignoreCase = true) ||
+                        it.brand.contains(title.trim(), ignoreCase = true))
+            }.take(4)
+        }
+    }
+
+    fun applyIngredientToForm(ing: CloudIngredient, overwriteAmount: Boolean) {
+        linkedIngredientId = ing.id
+        title = ing.name
+        qtyText = PricingCalculator.formatQuantity(ing.packageQuantity)
+        selectedUnit = MeasurementUnit.fromSymbol(ing.packageUnit)
+        brand = ing.brand
+        purchaseLocation = ing.purchaseLocation
+        if (overwriteAmount || amountText.isBlank()) {
+            amountText = formatEditableAmount(ing.packagePrice)
+        }
+        if (category !in CloudFinancialEntry.EXPENSE_CATEGORIES) {
+            category = "Insumos"
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1239,16 +1415,105 @@ private fun FinancialEntryDialog(
                     }
                 }
 
+                if (entryType == CloudFinancialEntry.TYPE_EXPENSE) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Insumo ou descrição da compra",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = { showIngredientPicker = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("finance_pick_ingredient_btn")
+                            ) {
+                                Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (ingredients.isEmpty()) "Sem insumos" else "Insumos (${ingredients.size})",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showCreateIngredientDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("finance_new_ingredient_btn")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Inserir insumo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        if (linkedIngredient != null) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Insumo vinculado: ${linkedIngredient.name}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Preço no catálogo: ${PricingCalculator.formatBrl(linkedIngredient.packagePrice)} (${PricingCalculator.formatQuantity(linkedIngredient.packageQuantity)} ${linkedIngredient.packageUnit})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { linkedIngredientId = null },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Desvincular insumo",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = title,
-                    onValueChange = { title = it },
+                    onValueChange = {
+                        title = it
+                        if (linkedIngredient != null && !it.trim().equals(linkedIngredient.name.trim(), ignoreCase = true)) {
+                            linkedIngredientId = null
+                        }
+                    },
                     label = { Text("Descrição") },
                     placeholder = {
                         Text(
                             if (entryType == CloudFinancialEntry.TYPE_INCOME) {
                                 "Ex: Vendas de dezembro"
                             } else {
-                                "Ex: Leite condensado Atacadão"
+                                "Ex: Leite condensado"
                             }
                         )
                     },
@@ -1258,17 +1523,122 @@ private fun FinancialEntryDialog(
                         .testTag("finance_title_input")
                 )
 
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text("Valor (R$)") },
-                    placeholder = { Text("Ex: 120.00") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("finance_amount_input")
-                )
+                if (matchingSuggestions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Sugestões do seu catálogo:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(matchingSuggestions, key = { it.id }) { suggestion ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { applyIngredientToForm(suggestion, overwriteAmount = !isEditing) },
+                                    label = {
+                                        Text(
+                                            "${suggestion.name} • ${PricingCalculator.formatBrl(suggestion.packagePrice)}",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (entryType == CloudFinancialEntry.TYPE_EXPENSE) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = qtyText,
+                            onValueChange = { qtyText = it },
+                            label = { Text("Qtd. embalagem") },
+                            placeholder = { Text("Ex: 395") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("finance_qty_input")
+                        )
+                        OutlinedTextField(
+                            value = amountText,
+                            onValueChange = { amountText = it },
+                            label = { Text("Valor pago (R$)") },
+                            placeholder = { Text("Ex: 5.99") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("finance_amount_input")
+                        )
+                    }
+
+                    if (linkedIngredient != null && parsedAmount > 0.0 && abs(parsedAmount - linkedIngredient.packagePrice) >= 0.01) {
+                        val diff = parsedAmount - linkedIngredient.packagePrice
+                        val diffText = (if (diff > 0) "+" else "-") + PricingCalculator.formatBrl(abs(diff))
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Preço anterior: ${PricingCalculator.formatBrl(linkedIngredient.packagePrice)} ($diffText) • Ao salvar perguntaremos se deseja atualizar nas receitas.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Unidade da embalagem",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(MeasurementUnit.entries) { unit ->
+                            FilterChip(
+                                selected = selectedUnit == unit,
+                                onClick = { selectedUnit = unit },
+                                label = { Text(unit.symbol) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = brand,
+                        onValueChange = { brand = it },
+                        label = { Text("Marca do produto (opcional)") },
+                        placeholder = { Text("Ex: Moça, Nestlé, Italac") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("finance_brand_input")
+                    )
+
+                    OutlinedTextField(
+                        value = purchaseLocation,
+                        onValueChange = { purchaseLocation = it },
+                        label = { Text("Onde foi comprado (opcional)") },
+                        placeholder = { Text("Ex: Atacadão, Assaí, Loja de Festas") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("finance_location_input")
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        label = { Text("Valor (R$)") },
+                        placeholder = { Text("Ex: 1500.00") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("finance_amount_input")
+                    )
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -1321,17 +1691,32 @@ private fun FinancialEntryDialog(
                             category
                         }
                     }
-                    onSave(
-                        existing?.id.orEmpty(),
-                        entryType,
-                        granularity,
-                        finalMonthKey,
-                        finalEntryDate,
-                        finalTitle,
-                        category,
-                        parsedAmount,
-                        notes.trim()
+                    val pending = PendingFinancialSave(
+                        id = existing?.id.orEmpty(),
+                        type = entryType,
+                        granularity = granularity,
+                        monthKey = finalMonthKey,
+                        entryDate = finalEntryDate,
+                        title = finalTitle,
+                        category = category,
+                        amount = parsedAmount,
+                        ingredientId = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) linkedIngredient?.id else null,
+                        packageQuantity = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) parsedQty else null,
+                        packageUnit = if (entryType == CloudFinancialEntry.TYPE_EXPENSE && parsedQty != null) selectedUnit.symbol else null,
+                        brand = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) brand.trim() else "",
+                        purchaseLocation = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) purchaseLocation.trim() else "",
+                        notes = notes.trim()
                     )
+
+                    if (
+                        entryType == CloudFinancialEntry.TYPE_EXPENSE &&
+                        linkedIngredient != null &&
+                        abs(parsedAmount - linkedIngredient.packagePrice) >= 0.01
+                    ) {
+                        priceChangePrompt = pending to linkedIngredient
+                    } else {
+                        onSave(pending, null)
+                    }
                 },
                 enabled = parsedAmount > 0.0,
                 modifier = Modifier.testTag("finance_entry_save_btn")
@@ -1345,6 +1730,129 @@ private fun FinancialEntryDialog(
             }
         }
     )
+
+    if (showIngredientPicker) {
+        IngredientPickerDialog(
+            ingredients = ingredients,
+            onSelect = { ing ->
+                applyIngredientToForm(ing, overwriteAmount = !isEditing || amountText.isBlank())
+                showIngredientPicker = false
+            },
+            onCreateNew = {
+                showIngredientPicker = false
+                showCreateIngredientDialog = true
+            },
+            onDismiss = { showIngredientPicker = false }
+        )
+    }
+
+    if (showCreateIngredientDialog) {
+        val defaultCat = ingredientCategories.firstOrNull() ?: "Outros"
+        val prefill = remember(title, brand, purchaseLocation, parsedQty, selectedUnit, parsedAmount, defaultCat) {
+            CloudIngredient(
+                id = "",
+                name = title.trim(),
+                category = defaultCat,
+                brand = brand.trim(),
+                purchaseLocation = purchaseLocation.trim(),
+                packageQuantity = parsedQty ?: 395.0,
+                packageUnit = selectedUnit.symbol,
+                packagePrice = parsedAmount
+            )
+        }
+        IngredientFormDialog(
+            initial = prefill,
+            categories = ingredientCategories.ifEmpty { listOf("Outros") },
+            onDismiss = { showCreateIngredientDialog = false },
+            onConfirm = { newName, newCat, newBrand, newLoc, newQty, newUnit, newPrice ->
+                onSaveIngredient(
+                    newName,
+                    newCat,
+                    newBrand,
+                    newLoc,
+                    newQty,
+                    newUnit,
+                    newPrice
+                ) { savedIng ->
+                    applyIngredientToForm(savedIng, overwriteAmount = true)
+                    showCreateIngredientDialog = false
+                }
+            }
+        )
+    }
+
+    priceChangePrompt?.let { (pending, ing) ->
+        val diff = pending.amount - ing.packagePrice
+        val diffLabel = (if (diff > 0) "+" else "-") + PricingCalculator.formatBrl(abs(diff))
+        AlertDialog(
+            onDismissRequest = { priceChangePrompt = null },
+            title = { Text("Atualizar preço do insumo?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "O valor pago agora em \"${ing.name}\" é diferente do preço cadastrado no seu catálogo:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Preço anterior: ${PricingCalculator.formatBrl(ing.packagePrice)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Novo preço agora: ${PricingCalculator.formatBrl(pending.amount)} ($diffLabel)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Deseja atualizar esse preço no catálogo de Insumos para recalcular automaticamente suas receitas?",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val updatedIng = ing.copy(
+                            packagePrice = pending.amount,
+                            packageQuantity = pending.packageQuantity ?: ing.packageQuantity,
+                            packageUnit = pending.packageUnit ?: ing.packageUnit,
+                            brand = pending.brand.ifBlank { ing.brand },
+                            purchaseLocation = pending.purchaseLocation.ifBlank { ing.purchaseLocation }
+                        )
+                        priceChangePrompt = null
+                        onSave(pending, updatedIng)
+                    },
+                    modifier = Modifier.testTag("finance_confirm_update_price_btn")
+                ) {
+                    Text("Sim, atualizar")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = {
+                        priceChangePrompt = null
+                        onSave(pending, null)
+                    },
+                    modifier = Modifier.testTag("finance_skip_update_price_btn")
+                ) {
+                    Text("Só salvar no Caixa")
+                }
+            }
+        )
+    }
 
     if (showDatePicker) {
         val initialMillis = dateStringToUtcMillis(selectedDate)
@@ -1374,6 +1882,134 @@ private fun FinancialEntryDialog(
             DatePicker(state = datePickerState)
         }
     }
+}
+
+@Composable
+private fun IngredientPickerDialog(
+    ingredients: List<CloudIngredient>,
+    onSelect: (CloudIngredient) -> Unit,
+    onCreateNew: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(ingredients, query) {
+        if (query.isBlank()) ingredients
+        else ingredients.filter {
+            it.name.contains(query, ignoreCase = true) ||
+                it.brand.contains(query, ignoreCase = true) ||
+                it.purchaseLocation.contains(query, ignoreCase = true) ||
+                it.category.contains(query, ignoreCase = true)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Escolher Insumo") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCreateNew,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("finance_picker_create_ingredient_btn")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Inserir novo insumo")
+                }
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Buscar por nome, marca ou local...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("finance_picker_search_input")
+                )
+
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = if (ingredients.isEmpty()) {
+                            "Você ainda não tem insumos cadastrados. Toque em \"Inserir novo insumo\" acima."
+                        } else {
+                            "Nenhum insumo encontrado para \"$query\"."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { ing ->
+                            val details = buildList {
+                                add("${PricingCalculator.formatQuantity(ing.packageQuantity)} ${ing.packageUnit}")
+                                if (ing.brand.isNotBlank()) add(ing.brand)
+                                if (ing.purchaseLocation.isNotBlank()) add(ing.purchaseLocation)
+                            }.joinToString(" • ")
+
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { onSelect(ing) }
+                                    .testTag("finance_picker_item_${ing.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ing.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = details,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = PricingCalculator.formatBrl(ing.packagePrice),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Fechar")
+            }
+        }
+    )
 }
 
 private val PT_BR_MONTH_NAMES = listOf(

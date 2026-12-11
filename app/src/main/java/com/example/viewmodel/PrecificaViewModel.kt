@@ -577,25 +577,28 @@ class PrecificaViewModel(
         purchaseLocation: String = "",
         packageQuantity: Double,
         packageUnit: String,
-        packagePrice: Double
+        packagePrice: Double,
+        onSaved: (CloudIngredient) -> Unit = {}
     ) {
         val ownerId = targetBakeryOwnerId()
+        val candidate = CloudIngredient(
+            id = id,
+            userId = ownerId,
+            name = name.trim(),
+            category = category,
+            brand = brand.trim(),
+            purchaseLocation = purchaseLocation.trim(),
+            packageQuantity = packageQuantity,
+            packageUnit = packageUnit,
+            packagePrice = packagePrice
+        )
         viewModelScope.launch {
             cloudRepository.saveIngredient(
                 userId = ownerId,
-                ingredient = CloudIngredient(
-                    id = id,
-                    userId = ownerId,
-                    name = name.trim(),
-                    category = category,
-                    brand = brand.trim(),
-                    purchaseLocation = purchaseLocation.trim(),
-                    packageQuantity = packageQuantity,
-                    packageUnit = packageUnit,
-                    packagePrice = packagePrice
-                )
-            ).onSuccess {
+                ingredient = candidate
+            ).onSuccess { savedId ->
                 _feedbackMessage.value = if (id.isBlank()) "Insumo cadastrado!" else "Insumo atualizado!"
+                onSaved(candidate.copy(id = savedId))
             }.onFailure { err ->
                 _feedbackMessage.value = "Erro ao salvar insumo: ${err.localizedMessage ?: "tente novamente"}"
             }
@@ -732,12 +735,18 @@ class PrecificaViewModel(
         title: String,
         category: String,
         amount: Double,
+        ingredientId: String? = null,
+        packageQuantity: Double? = null,
+        packageUnit: String? = null,
+        brand: String = "",
+        purchaseLocation: String = "",
         notes: String = "",
+        ingredientToUpdate: CloudIngredient? = null,
         onSaved: () -> Unit = {}
     ) {
         val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
-            cloudRepository.saveFinancialEntry(
+            val entryRes = cloudRepository.saveFinancialEntry(
                 userId = ownerId,
                 entry = CloudFinancialEntry(
                     id = id,
@@ -749,11 +758,29 @@ class PrecificaViewModel(
                     title = title,
                     category = category,
                     amount = amount,
+                    ingredientId = ingredientId,
+                    packageQuantity = packageQuantity,
+                    packageUnit = packageUnit,
+                    brand = brand,
+                    purchaseLocation = purchaseLocation,
                     notes = notes
                 )
-            ).onSuccess {
+            )
+            entryRes.onSuccess {
+                var syncedCatalog = false
+                if (ingredientToUpdate != null && ingredientToUpdate.id.isNotBlank()) {
+                    val ingRes = cloudRepository.saveIngredient(
+                        userId = ownerId,
+                        ingredient = ingredientToUpdate.copy(userId = ownerId)
+                    )
+                    syncedCatalog = ingRes.isSuccess
+                }
                 val label = if (type == CloudFinancialEntry.TYPE_INCOME) "Receita" else "Despesa"
-                _feedbackMessage.value = if (id.isBlank()) "$label registrada!" else "$label atualizada!"
+                _feedbackMessage.value = when {
+                    syncedCatalog -> "$label salva e preço do insumo atualizado nas receitas!"
+                    id.isBlank() -> "$label registrada!"
+                    else -> "$label atualizada!"
+                }
                 onSaved()
             }.onFailure { err ->
                 _feedbackMessage.value = "Erro ao salvar lançamento: ${err.localizedMessage ?: "tente novamente"}"

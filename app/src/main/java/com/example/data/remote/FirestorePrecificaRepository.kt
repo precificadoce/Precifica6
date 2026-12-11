@@ -659,31 +659,43 @@ class FirestorePrecificaRepository(
             val safeCategory = entry.category.trim().take(60).ifBlank { "Outros" }
             val safeAmount = entry.amount
             require(safeAmount > 0.0) { "Informe um valor maior que zero." }
+            val safeIngredientId = entry.ingredientId?.trim()?.takeIf { it.isNotBlank() }
+            val safePackageQty = entry.packageQuantity?.takeIf { it > 0.0 }
+            val safePackageUnit = entry.packageUnit?.trim()?.takeIf { it.isNotBlank() }?.let {
+                MeasurementUnit.fromSymbol(it).symbol
+            }
+            val safeBrand = entry.brand.trim().take(80)
+            val safeLocation = entry.purchaseLocation.trim().take(100)
             val safeNotes = entry.notes.trim().take(500)
 
             val col = userRoot(uid).collection("financial_entries")
             if (entry.id.isBlank()) {
                 val docRef = col.document()
                 docPath = docRef.path
-                val payload = mapOf(
-                    "userId" to uid,
-                    "type" to safeType,
-                    "granularity" to safeGranularity,
-                    "monthKey" to safeMonthKey,
-                    "entryDate" to safeEntryDate,
-                    "title" to safeTitle,
-                    "category" to safeCategory,
-                    "amount" to safeAmount,
-                    "notes" to safeNotes,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                val payload = buildMap<String, Any> {
+                    put("userId", uid)
+                    put("type", safeType)
+                    put("granularity", safeGranularity)
+                    put("monthKey", safeMonthKey)
+                    put("entryDate", safeEntryDate)
+                    put("title", safeTitle)
+                    put("category", safeCategory)
+                    put("amount", safeAmount)
+                    if (safeIngredientId != null) put("ingredientId", safeIngredientId)
+                    if (safePackageQty != null) put("packageQuantity", safePackageQty)
+                    if (safePackageUnit != null) put("packageUnit", safePackageUnit)
+                    put("brand", safeBrand)
+                    put("purchaseLocation", safeLocation)
+                    put("notes", safeNotes)
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
                 docRef.set(payload).await()
                 Result.success(docRef.id)
             } else {
                 val docRef = col.document(entry.id)
                 docPath = docRef.path
-                val updates = mapOf(
+                val updates = mutableMapOf<String, Any>(
                     "type" to safeType,
                     "granularity" to safeGranularity,
                     "monthKey" to safeMonthKey,
@@ -691,6 +703,11 @@ class FirestorePrecificaRepository(
                     "title" to safeTitle,
                     "category" to safeCategory,
                     "amount" to safeAmount,
+                    "ingredientId" to (safeIngredientId ?: FieldValue.delete()),
+                    "packageQuantity" to (safePackageQty ?: FieldValue.delete()),
+                    "packageUnit" to (safePackageUnit ?: FieldValue.delete()),
+                    "brand" to safeBrand,
+                    "purchaseLocation" to safeLocation,
                     "notes" to safeNotes,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

@@ -203,6 +203,11 @@ service cloud.firestore {
              data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
              isPosNumber(data.amount) &&
+             (!('ingredientId' in data) || data.ingredientId == null || isValidId(data.ingredientId)) &&
+             (!('packageQuantity' in data) || data.packageQuantity == null || isPosNumber(data.packageQuantity)) &&
+             (!('packageUnit' in data) || data.packageUnit == null || isValidUnit(data.packageUnit)) &&
+             (!('brand' in data) || data.brand == null || (data.brand is string && data.brand.size() <= 80)) &&
+             (!('purchaseLocation' in data) || data.purchaseLocation == null || (data.purchaseLocation is string && data.purchaseLocation.size() <= 100)) &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -496,7 +501,9 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'type', 'granularity', 'monthKey', 'entryDate',
-                         'title', 'category', 'amount', 'notes', 'createdAt', 'updatedAt'
+                         'title', 'category', 'amount', 'ingredientId',
+                         'packageQuantity', 'packageUnit', 'brand', 'purchaseLocation',
+                         'notes', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidFinancialEntry(incoming(), userId);
       allow update: if hasBakeryAccess(userId) &&
@@ -506,7 +513,9 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'type', 'granularity', 'monthKey', 'entryDate',
-                         'title', 'category', 'amount', 'notes', 'updatedAt'
+                         'title', 'category', 'amount', 'ingredientId',
+                         'packageQuantity', 'packageUnit', 'brand', 'purchaseLocation',
+                         'notes', 'updatedAt'
                        ]);
       allow delete: if hasBakeryAccess(userId) && isValidId(entryId);
     }
