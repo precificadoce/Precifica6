@@ -204,6 +204,7 @@ service cloud.firestore {
              data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
              isPosNumber(data.amount) &&
              (!('ingredientId' in data) || data.ingredientId == null || isValidId(data.ingredientId)) &&
+             (!('purchasedQuantity' in data) || data.purchasedQuantity == null || isPosNumber(data.purchasedQuantity)) &&
              (!('packageQuantity' in data) || data.packageQuantity == null || isPosNumber(data.packageQuantity)) &&
              (!('packageUnit' in data) || data.packageUnit == null || isValidUnit(data.packageUnit)) &&
              (!('brand' in data) || data.brand == null || (data.brand is string && data.brand.size() <= 80)) &&
@@ -501,7 +502,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'type', 'granularity', 'monthKey', 'entryDate',
-                         'title', 'category', 'amount', 'ingredientId',
+                         'title', 'category', 'amount', 'ingredientId', 'purchasedQuantity',
                          'packageQuantity', 'packageUnit', 'brand', 'purchaseLocation',
                          'notes', 'createdAt', 'updatedAt'
                        ]) &&
@@ -513,7 +514,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'type', 'granularity', 'monthKey', 'entryDate',
-                         'title', 'category', 'amount', 'ingredientId',
+                         'title', 'category', 'amount', 'ingredientId', 'purchasedQuantity',
                          'packageQuantity', 'packageUnit', 'brand', 'purchaseLocation',
                          'notes', 'updatedAt'
                        ]);

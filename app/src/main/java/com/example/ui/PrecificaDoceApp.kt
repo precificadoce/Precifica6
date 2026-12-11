@@ -432,7 +432,7 @@ fun PrecificaDoceApp(
                                         onSaved = onSaved
                                     )
                                 },
-                                onSaveEntry = { id, type, granularity, monthKey, entryDate, title, category, amount, ingredientId, packageQty, packageUnit, brand, purchaseLocation, notes, ingredientToUpdate, onSaved ->
+                                onSaveEntry = { id, type, granularity, monthKey, entryDate, title, category, amount, ingredientId, purchasedQty, packageQty, packageUnit, brand, purchaseLocation, notes, ingredientToUpdate, onSaved ->
                                     viewModel.saveFinancialEntry(
                                         id = id,
                                         type = type,
@@ -443,6 +443,7 @@ fun PrecificaDoceApp(
                                         category = category,
                                         amount = amount,
                                         ingredientId = ingredientId,
+                                        purchasedQuantity = purchasedQty,
                                         packageQuantity = packageQty,
                                         packageUnit = packageUnit,
                                         brand = brand,

@@ -202,6 +202,7 @@ data class CloudFinancialEntry(
     val category: String = "Outros",
     val amount: Double = 0.0,
     val ingredientId: String? = null,
+    val purchasedQuantity: Double? = null,
     val packageQuantity: Double? = null,
     val packageUnit: String? = null,
     val brand: String = "",

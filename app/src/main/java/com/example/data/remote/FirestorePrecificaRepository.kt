@@ -660,6 +660,7 @@ class FirestorePrecificaRepository(
             val safeAmount = entry.amount
             require(safeAmount > 0.0) { "Informe um valor maior que zero." }
             val safeIngredientId = entry.ingredientId?.trim()?.takeIf { it.isNotBlank() }
+            val safePurchasedQty = entry.purchasedQuantity?.takeIf { it > 0.0 }
             val safePackageQty = entry.packageQuantity?.takeIf { it > 0.0 }
             val safePackageUnit = entry.packageUnit?.trim()?.takeIf { it.isNotBlank() }?.let {
                 MeasurementUnit.fromSymbol(it).symbol
@@ -682,6 +683,7 @@ class FirestorePrecificaRepository(
                     put("category", safeCategory)
                     put("amount", safeAmount)
                     if (safeIngredientId != null) put("ingredientId", safeIngredientId)
+                    if (safePurchasedQty != null) put("purchasedQuantity", safePurchasedQty)
                     if (safePackageQty != null) put("packageQuantity", safePackageQty)
                     if (safePackageUnit != null) put("packageUnit", safePackageUnit)
                     put("brand", safeBrand)
@@ -704,6 +706,7 @@ class FirestorePrecificaRepository(
                     "category" to safeCategory,
                     "amount" to safeAmount,
                     "ingredientId" to (safeIngredientId ?: FieldValue.delete()),
+                    "purchasedQuantity" to (safePurchasedQty ?: FieldValue.delete()),
                     "packageQuantity" to (safePackageQty ?: FieldValue.delete()),
                     "packageUnit" to (safePackageUnit ?: FieldValue.delete()),
                     "brand" to safeBrand,

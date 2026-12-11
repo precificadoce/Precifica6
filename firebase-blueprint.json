@@ -416,7 +416,8 @@
         "category": { "type": "string" },
         "amount": { "type": "number" },
         "ingredientId": { "type": "string", "description": "ID do insumo vinculado (opcional)." },
-        "packageQuantity": { "type": "number", "description": "Quantidade da embalagem comprada (opcional)." },
+        "purchasedQuantity": { "type": "number", "description": "Quantidade de unidades ou embalagens compradas (opcional)." },
+        "packageQuantity": { "type": "number", "description": "Quantidade por embalagem comprada (opcional)." },
         "packageUnit": {
           "type": "string",
           "enum": ["g", "kg", "ml", "L", "un"],

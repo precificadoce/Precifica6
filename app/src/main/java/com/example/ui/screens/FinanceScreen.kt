@@ -107,6 +107,7 @@ private data class PendingFinancialSave(
     val category: String,
     val amount: Double,
     val ingredientId: String?,
+    val purchasedQuantity: Double?,
     val packageQuantity: Double?,
     val packageUnit: String?,
     val brand: String,
@@ -140,6 +141,7 @@ fun FinanceScreen(
         category: String,
         amount: Double,
         ingredientId: String?,
+        purchasedQuantity: Double?,
         packageQuantity: Double?,
         packageUnit: String?,
         brand: String,
@@ -370,6 +372,7 @@ fun FinanceScreen(
                     pendingSave.category,
                     pendingSave.amount,
                     pendingSave.ingredientId,
+                    pendingSave.purchasedQuantity,
                     pendingSave.packageQuantity,
                     pendingSave.packageUnit,
                     pendingSave.brand,
@@ -727,10 +730,28 @@ private fun FinancialEntryCard(
 
     val metaLine = remember(entry) {
         buildList {
+            val bought = entry.purchasedQuantity
             val qty = entry.packageQuantity
             val unit = entry.packageUnit
-            if (qty != null && qty > 0.0 && !unit.isNullOrBlank()) {
-                add("${PricingCalculator.formatQuantity(qty)} $unit")
+            when {
+                bought != null && bought > 0.0 && qty != null && qty > 0.0 && !unit.isNullOrBlank() -> {
+                    val unitCostLabel = if (bought > 1.0) {
+                        " (${PricingCalculator.formatBrl(entry.amount / bought)}/un)"
+                    } else {
+                        ""
+                    }
+                    add("${PricingCalculator.formatQuantity(bought)}x de ${PricingCalculator.formatQuantity(qty)} $unit$unitCostLabel")
+                }
+                bought != null && bought > 0.0 -> {
+                    if (bought > 1.0) {
+                        add("${PricingCalculator.formatQuantity(bought)} un (${PricingCalculator.formatBrl(entry.amount / bought)}/un)")
+                    } else {
+                        add("1 un")
+                    }
+                }
+                qty != null && qty > 0.0 && !unit.isNullOrBlank() -> {
+                    add("${PricingCalculator.formatQuantity(qty)} $unit")
+                }
             }
             if (entry.brand.isNotBlank()) add("Marca: ${entry.brand}")
             if (entry.purchaseLocation.isNotBlank()) add("Local: ${entry.purchaseLocation}")
@@ -813,7 +834,7 @@ private fun FinancialEntryCard(
                         text = metaLine,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1085,10 +1106,19 @@ private fun MonthlyLedgerTableCard(
                 }
                 val subDetails = buildList {
                     add(entry.category)
+                    val bought = entry.purchasedQuantity
                     val qty = entry.packageQuantity
                     val unit = entry.packageUnit
-                    if (qty != null && qty > 0.0 && !unit.isNullOrBlank()) {
-                        add("${PricingCalculator.formatQuantity(qty)}$unit")
+                    when {
+                        bought != null && bought > 0.0 && qty != null && qty > 0.0 && !unit.isNullOrBlank() -> {
+                            add("${PricingCalculator.formatQuantity(bought)}x ${PricingCalculator.formatQuantity(qty)}$unit")
+                        }
+                        bought != null && bought > 0.0 -> {
+                            add("${PricingCalculator.formatQuantity(bought)}x")
+                        }
+                        qty != null && qty > 0.0 && !unit.isNullOrBlank() -> {
+                            add("${PricingCalculator.formatQuantity(qty)}$unit")
+                        }
                     }
                     if (entry.purchaseLocation.isNotBlank()) add(entry.purchaseLocation)
                 }.joinToString(" • ")
@@ -1203,6 +1233,11 @@ private fun FinancialEntryDialog(
             }
         )
     }
+    var purchasedQtyText by remember {
+        mutableStateOf(
+            existing?.purchasedQuantity?.let { PricingCalculator.formatQuantity(it) } ?: "1"
+        )
+    }
     var qtyText by remember {
         mutableStateOf(
             existing?.packageQuantity?.let { PricingCalculator.formatQuantity(it) }
@@ -1233,6 +1268,14 @@ private fun FinancialEntryDialog(
                 ?: ""
         )
     }
+    var unitPriceText by remember {
+        mutableStateOf(
+            existing?.let {
+                val q = it.purchasedQuantity?.takeIf { pq -> pq > 0.0 } ?: 1.0
+                formatEditableAmount(it.amount / q)
+            }.orEmpty()
+        )
+    }
     var amountText by remember {
         mutableStateOf(existing?.amount?.let { formatEditableAmount(it) }.orEmpty())
     }
@@ -1250,6 +1293,13 @@ private fun FinancialEntryDialog(
 
     val parsedAmount = amountText.replace(',', '.').toDoubleOrNull() ?: 0.0
     val parsedQty = qtyText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+    val parsedPurchasedQty = purchasedQtyText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+    val parsedUnitPrice = unitPriceText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+    val effectiveUnitPrice = parsedUnitPrice ?: if (parsedAmount > 0.0) {
+        parsedAmount / (parsedPurchasedQty ?: 1.0)
+    } else {
+        0.0
+    }
 
     val linkedIngredient = remember(linkedIngredientId, title, ingredients, entryType) {
         if (entryType != CloudFinancialEntry.TYPE_EXPENSE) null
@@ -1278,8 +1328,13 @@ private fun FinancialEntryDialog(
         selectedUnit = MeasurementUnit.fromSymbol(ing.packageUnit)
         brand = ing.brand
         purchaseLocation = ing.purchaseLocation
+        val currentBoughtQty = purchasedQtyText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+        if (overwriteAmount || unitPriceText.isBlank()) {
+            unitPriceText = formatEditableAmount(ing.packagePrice)
+        }
+        val activeUnitPrice = unitPriceText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: ing.packagePrice
         if (overwriteAmount || amountText.isBlank()) {
-            amountText = formatEditableAmount(ing.packagePrice)
+            amountText = formatEditableAmount(activeUnitPrice * currentBoughtQty)
         }
         if (category !in CloudFinancialEntry.EXPENSE_CATEGORIES) {
             category = "Insumos"
@@ -1550,9 +1605,27 @@ private fun FinancialEntryDialog(
                 if (entryType == CloudFinancialEntry.TYPE_EXPENSE) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
+                            value = purchasedQtyText,
+                            onValueChange = { newVal ->
+                                purchasedQtyText = newVal
+                                val q = newVal.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+                                val u = unitPriceText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+                                if (q != null && u != null) {
+                                    amountText = formatEditableAmount(u * q)
+                                }
+                            },
+                            label = { Text("Qtd. comprada") },
+                            placeholder = { Text("Ex: 5") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("finance_purchased_qty_input")
+                        )
+                        OutlinedTextField(
                             value = qtyText,
                             onValueChange = { qtyText = it },
-                            label = { Text("Qtd. embalagem") },
+                            label = { Text("Tam. embalagem") },
                             placeholder = { Text("Ex: 395") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
@@ -1560,32 +1633,20 @@ private fun FinancialEntryDialog(
                                 .weight(1f)
                                 .testTag("finance_qty_input")
                         )
-                        OutlinedTextField(
-                            value = amountText,
-                            onValueChange = { amountText = it },
-                            label = { Text("Valor pago (R$)") },
-                            placeholder = { Text("Ex: 5.99") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("finance_amount_input")
-                        )
                     }
 
-                    if (linkedIngredient != null && parsedAmount > 0.0 && abs(parsedAmount - linkedIngredient.packagePrice) >= 0.01) {
-                        val diff = parsedAmount - linkedIngredient.packagePrice
-                        val diffText = (if (diff > 0) "+" else "-") + PricingCalculator.formatBrl(abs(diff))
+                    if (parsedPurchasedQty != null && parsedQty != null) {
+                        val totalBoughtQty = parsedPurchasedQty * parsedQty
                         Surface(
                             shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Preço anterior: ${PricingCalculator.formatBrl(linkedIngredient.packagePrice)} ($diffText) • Ao salvar perguntaremos se deseja atualizar nas receitas.",
+                                text = "Total comprado: ${PricingCalculator.formatQuantity(parsedPurchasedQty)} × ${PricingCalculator.formatQuantity(parsedQty)} ${selectedUnit.symbol} = ${PricingCalculator.formatQuantity(totalBoughtQty)} ${selectedUnit.symbol}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(8.dp)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -1601,6 +1662,62 @@ private fun FinancialEntryDialog(
                                 selected = selectedUnit == unit,
                                 onClick = { selectedUnit = unit },
                                 label = { Text(unit.symbol) }
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = unitPriceText,
+                            onValueChange = { newVal ->
+                                unitPriceText = newVal
+                                val u = newVal.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+                                val q = parsedPurchasedQty ?: 1.0
+                                if (u != null) {
+                                    amountText = formatEditableAmount(u * q)
+                                }
+                            },
+                            label = { Text("Preço un. (R$)") },
+                            placeholder = { Text("Ex: 5.99") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("finance_unit_price_input")
+                        )
+                        OutlinedTextField(
+                            value = amountText,
+                            onValueChange = { newVal ->
+                                amountText = newVal
+                                val total = newVal.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+                                val q = parsedPurchasedQty ?: 1.0
+                                if (total != null) {
+                                    unitPriceText = formatEditableAmount(total / q)
+                                }
+                            },
+                            label = { Text("Total pago (R$)") },
+                            placeholder = { Text("Ex: 29.95") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("finance_amount_input")
+                        )
+                    }
+
+                    if (linkedIngredient != null && effectiveUnitPrice > 0.0 && abs(effectiveUnitPrice - linkedIngredient.packagePrice) >= 0.01) {
+                        val diff = effectiveUnitPrice - linkedIngredient.packagePrice
+                        val diffText = (if (diff > 0) "+" else "-") + PricingCalculator.formatBrl(abs(diff))
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Preço anterior (por emb.): ${PricingCalculator.formatBrl(linkedIngredient.packagePrice)} ($diffText) • Ao salvar perguntaremos se deseja atualizar nas receitas.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(8.dp)
                             )
                         }
                     }
@@ -1701,6 +1818,7 @@ private fun FinancialEntryDialog(
                         category = category,
                         amount = parsedAmount,
                         ingredientId = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) linkedIngredient?.id else null,
+                        purchasedQuantity = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) parsedPurchasedQty else null,
                         packageQuantity = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) parsedQty else null,
                         packageUnit = if (entryType == CloudFinancialEntry.TYPE_EXPENSE && parsedQty != null) selectedUnit.symbol else null,
                         brand = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) brand.trim() else "",
@@ -1711,7 +1829,8 @@ private fun FinancialEntryDialog(
                     if (
                         entryType == CloudFinancialEntry.TYPE_EXPENSE &&
                         linkedIngredient != null &&
-                        abs(parsedAmount - linkedIngredient.packagePrice) >= 0.01
+                        effectiveUnitPrice > 0.0 &&
+                        abs(effectiveUnitPrice - linkedIngredient.packagePrice) >= 0.01
                     ) {
                         priceChangePrompt = pending to linkedIngredient
                     } else {
@@ -1748,7 +1867,7 @@ private fun FinancialEntryDialog(
 
     if (showCreateIngredientDialog) {
         val defaultCat = ingredientCategories.firstOrNull() ?: "Outros"
-        val prefill = remember(title, brand, purchaseLocation, parsedQty, selectedUnit, parsedAmount, defaultCat) {
+        val prefill = remember(title, brand, purchaseLocation, parsedQty, selectedUnit, effectiveUnitPrice, defaultCat) {
             CloudIngredient(
                 id = "",
                 name = title.trim(),
@@ -1757,7 +1876,7 @@ private fun FinancialEntryDialog(
                 purchaseLocation = purchaseLocation.trim(),
                 packageQuantity = parsedQty ?: 395.0,
                 packageUnit = selectedUnit.symbol,
-                packagePrice = parsedAmount
+                packagePrice = effectiveUnitPrice
             )
         }
         IngredientFormDialog(
@@ -1782,7 +1901,9 @@ private fun FinancialEntryDialog(
     }
 
     priceChangePrompt?.let { (pending, ing) ->
-        val diff = pending.amount - ing.packagePrice
+        val boughtQty = pending.purchasedQuantity?.takeIf { it > 0.0 } ?: 1.0
+        val unitPriceNow = effectiveUnitPrice.takeIf { it > 0.0 } ?: (pending.amount / boughtQty)
+        val diff = unitPriceNow - ing.packagePrice
         val diffLabel = (if (diff > 0) "+" else "-") + PricingCalculator.formatBrl(abs(diff))
         AlertDialog(
             onDismissRequest = { priceChangePrompt = null },
@@ -1790,7 +1911,7 @@ private fun FinancialEntryDialog(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "O valor pago agora em \"${ing.name}\" é diferente do preço cadastrado no seu catálogo:",
+                        text = "O preço por embalagem pago agora em \"${ing.name}\" é diferente do cadastrado no seu catálogo:",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Surface(
@@ -1803,16 +1924,23 @@ private fun FinancialEntryDialog(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Preço anterior: ${PricingCalculator.formatBrl(ing.packagePrice)}",
+                                text = "Preço anterior (por emb.): ${PricingCalculator.formatBrl(ing.packagePrice)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "Novo preço agora: ${PricingCalculator.formatBrl(pending.amount)} ($diffLabel)",
+                                text = "Novo preço por emb.: ${PricingCalculator.formatBrl(unitPriceNow)} ($diffLabel)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
+                            if (boughtQty > 1.0) {
+                                Text(
+                                    text = "Total desta compra (${PricingCalculator.formatQuantity(boughtQty)}x): ${PricingCalculator.formatBrl(pending.amount)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                     Text(
@@ -1826,7 +1954,7 @@ private fun FinancialEntryDialog(
                 Button(
                     onClick = {
                         val updatedIng = ing.copy(
-                            packagePrice = pending.amount,
+                            packagePrice = unitPriceNow,
                             packageQuantity = pending.packageQuantity ?: ing.packageQuantity,
                             packageUnit = pending.packageUnit ?: ing.packageUnit,
                             brand = pending.brand.ifBlank { ing.brand },

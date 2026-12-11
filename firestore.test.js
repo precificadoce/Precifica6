@@ -648,10 +648,18 @@ test("Financial entries (Caixa): owner and shared member CRUD, validation rules,
         title: "Embalagens Bob",
         category: "Embalagens",
         ingredientId: "ing_1",
+        purchasedQuantity: 5,
         packageQuantity: 395.0,
         packageUnit: "g",
         brand: "Moça",
         purchaseLocation: "Atacadão",
+      })
+    )
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_bad_qty").set(
+      validFinancialEntryPayload(ALICE_UID, created, {
+        purchasedQuantity: 0,
       })
     )
   );
