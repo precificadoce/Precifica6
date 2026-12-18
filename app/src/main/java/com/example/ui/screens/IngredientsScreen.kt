@@ -49,8 +49,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.ListAlt
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import com.example.data.ai.ScannedReceiptIngredient
 import com.example.data.remote.CloudIngredient
+import com.example.data.remote.CloudStockMovement
 import com.example.domain.MeasurementUnit
 import com.example.domain.PricingCalculator
 import com.example.ui.components.CategoryFilterRow
@@ -58,17 +65,47 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ManageCategoriesDialog
 import com.example.ui.components.MoneyText
 import com.example.ui.components.ReceiptScannerAiDialog
+import com.example.ui.components.StockAiDialog
+import com.example.ui.components.StockFilter
+import com.example.ui.components.StockSubTab
+import com.example.ui.components.stockSectionItems
 import com.example.viewmodel.ReceiptScanUiState
+import com.example.viewmodel.StockScanUiState
 import kotlinx.coroutines.launch
 
+private enum class IngredientsTab(val label: String) {
+    CATALOG("Catálogo"),
+    STOCK("Estoque")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IngredientsScreen(
     ingredients: List<CloudIngredient>,
     categories: List<String>,
+    stockMovements: List<CloudStockMovement> = emptyList(),
     receiptScanState: ReceiptScanUiState = ReceiptScanUiState.Idle,
+    stockScanState: StockScanUiState = StockScanUiState.Idle,
     onScanReceipt: (Bitmap, String) -> Unit = { _, _ -> },
     onSaveScannedIngredients: (List<ScannedReceiptIngredient>, () -> Unit) -> Unit = { _, _ -> },
     onResetReceiptScan: () -> Unit = {},
+    onScanStockPhoto: (Bitmap, String, String) -> Unit = { _, _, _ -> },
+    onConfirmStockMovement: (
+        existingIngredient: CloudIngredient?,
+        productName: String,
+        category: String,
+        brand: String,
+        movementType: String,
+        unitsCount: Double,
+        unitQuantity: Double,
+        unitSymbol: String,
+        source: String,
+        notes: String,
+        newMinStockAlert: Double?,
+        onDone: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onResetStockScan: () -> Unit = {},
+    onDeleteStockMovement: (String) -> Unit = {},
     onSaveIngredient: (String, String, String, String, String, Double, String, Double) -> Unit,
     onDeleteIngredient: (String) -> Unit,
     countUsages: suspend (String) -> Int,
@@ -79,13 +116,18 @@ fun IngredientsScreen(
     openCreateTrigger: Int,
     modifier: Modifier = Modifier
 ) {
+    var activeTab by remember { mutableStateOf(IngredientsTab.CATALOG) }
+    var stockSubTab by remember { mutableStateOf(StockSubTab.ITEMS) }
+    var stockFilter by remember { mutableStateOf(StockFilter.ALL) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Todos") }
     var editingIngredient by remember { mutableStateOf<CloudIngredient?>(null) }
     var showFormDialog by remember(openCreateTrigger) { mutableStateOf(openCreateTrigger > 0) }
     var showReceiptScanner by remember { mutableStateOf(false) }
+    var stockDialogConfig by remember { mutableStateOf<Pair<String, CloudIngredient?>?>(null) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Pair<CloudIngredient, Int>?>(null) }
+    var pendingDeleteMovement by remember { mutableStateOf<CloudStockMovement?>(null) }
     val scope = rememberCoroutineScope()
 
     val filterCategories = remember(categories) { listOf("Todos") + categories }
@@ -110,148 +152,194 @@ fun IngredientsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Buscar insumo, marca ou local...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Limpar busca")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("ingredients_search_input")
-            )
-        }
-
-        item {
-            CategoryFilterRow(
-                categories = filterCategories,
-                selectedCategory = activeCategory,
-                onSelectCategory = { selectedCategory = it },
-                onManageCategories = { showCategoryManager = true }
-            )
-        }
-
-        item {
-            FilledTonalButton(
-                onClick = {
-                    onResetReceiptScan()
-                    showReceiptScanner = true
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("ingredients_scan_receipt_ai_btn")
-            ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Ler Cupom ou Nota Fiscal com IA")
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = activeTab == IngredientsTab.CATALOG,
+                    onClick = { activeTab = IngredientsTab.CATALOG },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    icon = { Icon(Icons.Default.ListAlt, contentDescription = null) },
+                    modifier = Modifier.testTag("ingredients_tab_catalog")
+                ) {
+                    Text(IngredientsTab.CATALOG.label)
+                }
+                SegmentedButton(
+                    selected = activeTab == IngredientsTab.STOCK,
+                    onClick = { activeTab = IngredientsTab.STOCK },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    icon = { Icon(Icons.Default.Inventory2, contentDescription = null) },
+                    modifier = Modifier.testTag("ingredients_tab_stock")
+                ) {
+                    val lowCount = ingredients.count { it.minStockAlert > 0.0 && it.stockQuantity <= it.minStockAlert }
+                    Text(if (lowCount > 0) "Estoque ($lowCount)" else IngredientsTab.STOCK.label)
+                }
             }
         }
-
-        if (filtered.isEmpty()) {
-            item {
-                EmptyStatePanel(
-                    title = if (ingredients.isEmpty()) "Seu estoque de insumos está vazio" else "Nenhum insumo encontrado",
-                    subtitle = "Cadastre os preços pagos nas embalagens para o PrecificaDoce calcular o custo exato de cada grama ou unidade.",
-                    primaryButtonLabel = "Cadastrar Insumo",
-                    onPrimaryClick = {
-                        editingIngredient = null
-                        showFormDialog = true
-                    },
-                    primaryTestTag = "ingredients_empty_add_btn",
-                    secondaryButtonLabel = if (ingredients.isEmpty()) "Carregar catálogo inicial" else null,
-                    onSecondaryClick = if (ingredients.isEmpty()) onLoadStarterCatalog else null,
-                    secondaryTestTag = "ingredients_empty_load_btn"
-                )
-            }
+        if (activeTab == IngredientsTab.STOCK) {
+            stockSectionItems(
+                ingredients = ingredients,
+                movements = stockMovements,
+                activeSubTab = stockSubTab,
+                activeFilter = stockFilter,
+                onSelectSubTab = { stockSubTab = it },
+                onSelectFilter = { stockFilter = it },
+                onOpenAiEntry = { ing ->
+                    onResetStockScan()
+                    stockDialogConfig = CloudStockMovement.TYPE_IN to ing
+                },
+                onOpenAiOut = { ing ->
+                    onResetStockScan()
+                    stockDialogConfig = CloudStockMovement.TYPE_OUT to ing
+                },
+                onDeleteMovement = { mov -> pendingDeleteMovement = mov }
+            )
         } else {
-            items(filtered, key = { it.id }) { ing ->
-                val unit = MeasurementUnit.fromSymbol(ing.packageUnit)
-                val unitCostText = PricingCalculator.calculatePackageUnitCostDisplay(
-                    packageQuantity = ing.packageQuantity,
-                    packageUnit = unit,
-                    packagePrice = ing.packagePrice
-                )
-
-                Surface(
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Buscar insumo, marca ou local...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Limpar busca")
+                            }
+                        }
+                    },
+                    singleLine = true,
                     shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.medium)
-                        .clickable {
-                            editingIngredient = ing
-                            showFormDialog = true
-                        }
-                        .testTag("ingredient_card_${ing.id}")
+                        .testTag("ingredients_search_input")
+                )
+            }
+
+            item {
+                CategoryFilterRow(
+                    categories = filterCategories,
+                    selectedCategory = activeCategory,
+                    onSelectCategory = { selectedCategory = it },
+                    onManageCategories = { showCategoryManager = true }
+                )
+            }
+
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        onResetReceiptScan()
+                        showReceiptScanner = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("ingredients_scan_receipt_ai_btn")
                 ) {
-                    Row(
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Ler Cupom ou Nota Fiscal com IA")
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                item {
+                    EmptyStatePanel(
+                        title = if (ingredients.isEmpty()) "Seu catálogo de insumos está vazio" else "Nenhum insumo encontrado",
+                        subtitle = "Cadastre os preços pagos nas embalagens para o PrecificaDoce calcular o custo exato de cada grama ou unidade.",
+                        primaryButtonLabel = "Cadastrar Insumo",
+                        onPrimaryClick = {
+                            editingIngredient = null
+                            showFormDialog = true
+                        },
+                        primaryTestTag = "ingredients_empty_add_btn",
+                        secondaryButtonLabel = if (ingredients.isEmpty()) "Carregar catálogo inicial" else null,
+                        onSecondaryClick = if (ingredients.isEmpty()) onLoadStarterCatalog else null,
+                        secondaryTestTag = "ingredients_empty_load_btn"
+                    )
+                }
+            } else {
+                items(filtered, key = { it.id }) { ing ->
+                    val unit = MeasurementUnit.fromSymbol(ing.packageUnit)
+                    val unitCostText = PricingCalculator.calculatePackageUnitCostDisplay(
+                        packageQuantity = ing.packageQuantity,
+                        packageUnit = unit,
+                        packagePrice = ing.packagePrice
+                    )
+
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable {
+                                editingIngredient = ing
+                                showFormDialog = true
+                            }
+                            .testTag("ingredient_card_${ing.id}")
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = ing.category.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                            Text(
-                                text = ing.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Embalagem: ${PricingCalculator.formatQuantity(ing.packageQuantity)} ${ing.packageUnit}  •  $unitCostText",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            val metaParts = listOfNotNull(
-                                ing.brand.takeIf { it.isNotBlank() }?.let { "Marca: $it" },
-                                ing.purchaseLocation.takeIf { it.isNotBlank() }?.let { "Local: $it" }
-                            )
-                            if (metaParts.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = metaParts.joinToString("  •  "),
+                                    text = ing.category.uppercase(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                Text(
+                                    text = ing.name,
+                                    style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            MoneyText(
-                                amount = ing.packagePrice,
-                                fontSize = 16.sp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        val count = countUsages(ing.id)
-                                        pendingDelete = ing to count
-                                    }
-                                },
-                                modifier = Modifier.testTag("delete_ingredient_${ing.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "Excluir insumo",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                Text(
+                                    text = "Embalagem: ${PricingCalculator.formatQuantity(ing.packageQuantity)} ${ing.packageUnit}  •  $unitCostText",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                val metaParts = listOfNotNull(
+                                    ing.brand.takeIf { it.isNotBlank() }?.let { "Marca: $it" },
+                                    ing.purchaseLocation.takeIf { it.isNotBlank() }?.let { "Local: $it" },
+                                    ing.stockQuantity.takeIf { it > 0.0 }?.let {
+                                        "Estoque: ${PricingCalculator.formatQuantity(it)} ${ing.packageUnit}"
+                                    }
+                                )
+                                if (metaParts.isNotEmpty()) {
+                                    Text(
+                                        text = metaParts.joinToString("  •  "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                MoneyText(
+                                    amount = ing.packagePrice,
+                                    fontSize = 16.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val count = countUsages(ing.id)
+                                            pendingDelete = ing to count
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("delete_ingredient_${ing.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Excluir insumo",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -290,6 +378,28 @@ fun IngredientsScreen(
             onDismiss = {
                 onResetReceiptScan()
                 showReceiptScanner = false
+            }
+        )
+    }
+
+    stockDialogConfig?.let { (initialType, initialIng) ->
+        StockAiDialog(
+            state = stockScanState,
+            ingredients = ingredients,
+            categories = categories,
+            initialMovementType = initialType,
+            initialIngredient = initialIng,
+            onScanPhoto = onScanStockPhoto,
+            onConfirmMovement = { existingIng, name, cat, brand, movType, units, unitQty, unitSym, source, notes, minAlert ->
+                onConfirmStockMovement(
+                    existingIng, name, cat, brand, movType, units, unitQty, unitSym, source, notes, minAlert
+                ) {
+                    stockDialogConfig = null
+                }
+            },
+            onDismiss = {
+                onResetStockScan()
+                stockDialogConfig = null
             }
         )
     }
@@ -336,6 +446,31 @@ fun IngredientsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    pendingDeleteMovement?.let { mov ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteMovement = null },
+            title = { Text("Remover movimentação?") },
+            text = {
+                Text("Deseja remover o registro de \"${mov.ingredientName}\" do histórico? O saldo atual do insumo não será alterado.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteStockMovement(mov.id)
+                        pendingDeleteMovement = null
+                    }
+                ) {
+                    Text("Remover", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteMovement = null }) {
                     Text("Cancelar")
                 }
             }

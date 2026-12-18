@@ -65,6 +65,17 @@ data class ScannedReceiptIngredient(
     val selected: Boolean = true
 )
 
+data class ScannedStockItem(
+    val matchedIngredientId: String? = null,
+    val productName: String = "",
+    val brand: String = "",
+    val category: String = "Outros",
+    val packageQuantity: Double = 1.0,
+    val packageUnit: String = "un",
+    val unitsCount: Double = 1.0,
+    val notes: String = ""
+)
+
 data class ParsedRecipeIngredientDraft(
     val id: String,
     val matchedIngredientId: String?,
@@ -130,6 +141,42 @@ class PrecificaAiService {
                 )
             ),
             optionalProperties = listOf("storeName")
+        )
+    }
+
+    private val stockItemSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "matchedIngredientId" to Schema.string(
+                    description = "ID exato do insumo cadastrado no catálogo se o produto da foto corresponder com segurança, ou string vazia",
+                    nullable = true
+                ),
+                "productName" to Schema.string(
+                    description = "Nome claro e curto em português do produto/ingrediente visível na foto (ex: Leite Condensado, Creme de Leite, Chocolate em Pó 50%)"
+                ),
+                "brand" to Schema.string(
+                    description = "Marca visível na embalagem (ex: Moça, Italac, Nestlé, Sicao), ou string vazia se não visível",
+                    nullable = true
+                ),
+                "category" to Schema.string(
+                    description = "Categoria mais próxima dentre as fornecidas"
+                ),
+                "packageQuantity" to Schema.double(
+                    description = "Peso, volume ou quantidade líquida de CADA embalagem visível (ex: 395 para 395g, 1 para 1kg, 200 para 200ml, 12 para 12un)"
+                ),
+                "packageUnit" to Schema.enumeration(
+                    values = listOf("g", "kg", "ml", "L", "un"),
+                    description = "Unidade de medida de cada embalagem"
+                ),
+                "unitsCount" to Schema.double(
+                    description = "Quantas unidades/embalagens desse produto aparecem na foto (padrão 1)"
+                ),
+                "notes" to Schema.string(
+                    description = "Observação curta e útil (ex: embalagem fechada, peso estimado, ou detalhe relevante)",
+                    nullable = true
+                )
+            ),
+            optionalProperties = listOf("matchedIngredientId", "brand", "notes")
         )
     }
 
@@ -227,6 +274,39 @@ class PrecificaAiService {
             modelName = FALLBACK_MODEL,
             generationConfig = buildJsonConfig(receiptSchema, ThinkingLevel.MINIMAL),
             systemInstruction = receiptSystemInstruction
+        )
+    }
+
+    private val stockSystemInstruction by lazy {
+        content {
+            text(
+                """
+                Você é um assistente de controle de estoque de confeitaria artesanal brasileira.
+                Analise a foto do produto, ingrediente ou embalagem tirada pela câmera e extraia os dados para dar entrada ou baixa no estoque:
+                - Identifique o nome real do produto em português (sem exagerar na descrição).
+                - Identifique a marca visível na embalagem.
+                - Leia o peso/volume líquido de UMA embalagem (ex: lata de leite condensado = 395 g; caixinha de creme de leite = 200 g; leite = 1 L; farinha = 1 kg; ovos = quantidade da cartela em un).
+                - Conte quantas embalagens/unidades aparecem na foto em unitsCount (mínimo 1).
+                - Se o produto corresponder claramente a um insumo do catálogo enviado no prompt, preencha matchedIngredientId com o ID exato. Caso contrário, deixe vazio.
+                - Se não conseguir ler o peso exato na foto, estime de forma realista para o padrão brasileiro e avise em notes.
+                """.trimIndent()
+            )
+        }
+    }
+
+    private val primaryStockModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = buildJsonConfig(stockItemSchema, ThinkingLevel.LOW),
+            systemInstruction = stockSystemInstruction
+        )
+    }
+
+    private val fallbackStockModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = buildJsonConfig(stockItemSchema, ThinkingLevel.MINIMAL),
+            systemInstruction = stockSystemInstruction
         )
     }
 
@@ -539,6 +619,87 @@ class PrecificaAiService {
             )
         }
         return parsed
+    }
+
+    suspend fun identifyStockItemFromImage(
+        bitmap: Bitmap,
+        movementType: String,
+        extraNote: String,
+        catalogIngredients: List<CloudIngredient>,
+        ingredientCategories: List<String>
+    ): ScannedStockItem {
+        val allowedCategories = ingredientCategories.ifEmpty { listOf("Outros") }
+        val catalogLines = if (catalogIngredients.isEmpty()) {
+            "Catálogo atual vazio."
+        } else {
+            catalogIngredients.take(140).joinToString("\n") { ing ->
+                val brandInfo = if (ing.brand.isNotBlank()) " | marca=\"${ing.brand}\"" else ""
+                "- id=\"${ing.id}\" | nome=\"${ing.name}\"$brandInfo | emb=${PricingCalculator.formatQuantity(ing.packageQuantity)} ${ing.packageUnit} | estoqueAtual=${PricingCalculator.formatQuantity(ing.stockQuantity)} ${ing.packageUnit}"
+            }
+        }
+        val modeLabel = if (movementType == "OUT") "BAIXA (saída)" else "ENTRADA"
+
+        val prompt = content {
+            image(bitmap)
+            text(
+                buildString {
+                    appendLine("Operação: $modeLabel de estoque.")
+                    appendLine("Identifique o produto, a marca, a quantidade por embalagem e quantas unidades aparecem na foto.")
+                    appendLine("Use preferencialmente estas categorias: ${allowedCategories.joinToString(", ")}.")
+                    appendLine()
+                    appendLine("Catálogo de insumos cadastrados:")
+                    appendLine(catalogLines)
+                    if (extraNote.isNotBlank()) {
+                        appendLine()
+                        appendLine("Observação do usuário: ${extraNote.trim()}")
+                    }
+                }
+            )
+        }
+
+        val jsonString = runWithFallback(primaryStockModel, fallbackStockModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+
+        if (jsonString.isBlank()) {
+            error("A IA retornou uma resposta vazia ao analisar o produto.")
+        }
+
+        val obj = JSONObject(jsonString)
+        val rawMatchId = obj.optString("matchedIngredientId").trim()
+            .takeIf { id -> id.isNotBlank() && catalogIngredients.any { it.id == id } }
+        val matchedIng = rawMatchId?.let { id -> catalogIngredients.firstOrNull { it.id == id } }
+        val rawName = obj.optString("productName").trim()
+        val resolvedName = rawName.ifBlank { matchedIng?.name.orEmpty() }.take(120)
+        val rawBrand = obj.optString("brand").trim().take(80)
+        val resolvedBrand = rawBrand.ifBlank { matchedIng?.brand.orEmpty() }.take(80)
+        val rawCat = obj.optString("category").trim()
+        val resolvedCat = allowedCategories.firstOrNull { it.equals(rawCat, ignoreCase = true) }
+            ?: matchedIng?.category
+            ?: rawCat.ifBlank { allowedCategories.last() }
+        val pkgQty = obj.optDouble("packageQuantity", matchedIng?.packageQuantity ?: 1.0)
+            .let { if (it <= 0.0 || it.isNaN() || it.isInfinite()) (matchedIng?.packageQuantity ?: 1.0) else it }
+        val pkgUnit = MeasurementUnit.fromSymbol(
+            obj.optString("packageUnit", matchedIng?.packageUnit ?: "un")
+        ).symbol
+        val unitsCount = obj.optDouble("unitsCount", 1.0)
+            .let { if (it <= 0.0 || it.isNaN() || it.isInfinite()) 1.0 else it }
+        val notes = obj.optString("notes").trim().take(240)
+
+        return ScannedStockItem(
+            matchedIngredientId = rawMatchId,
+            productName = resolvedName,
+            brand = resolvedBrand,
+            category = resolvedCat,
+            packageQuantity = pkgQty,
+            packageUnit = pkgUnit,
+            unitsCount = unitsCount,
+            notes = notes
+        )
     }
 
     suspend fun parseRecipeDraft(

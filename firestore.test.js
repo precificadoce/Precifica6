@@ -674,3 +674,132 @@ test("Financial entries (Caixa): owner and shared member CRUD, validation rules,
     aliceDb.collection("users").doc(ALICE_UID).collection("financial_entries").doc("fin_exp_1").delete()
   );
 });
+
+function validStockMovementPayload(userId, ts, overrides = {}) {
+  return {
+    userId,
+    ingredientId: "ing_stock_1",
+    ingredientName: "Leite Condensado",
+    brand: "Moça",
+    movementType: "IN",
+    unitsCount: 3,
+    unitQuantity: 395,
+    totalQuantity: 1185,
+    unit: "g",
+    source: "AI_PHOTO",
+    notes: "Foto pela câmera",
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+test("ingredients stock fields and stock_movements enforce schema, immutability, and isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: BOB_EMAIL, email_verified: true }).firestore();
+  const created = new Date(Date.now() - 10000);
+  const updated = new Date(Date.now() - 1000);
+
+  // Valid ingredient with stockQuantity & minStockAlert
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_stock_1").set({
+      userId: ALICE_UID,
+      name: "Leite Condensado",
+      category: "Laticínios",
+      brand: "Moça",
+      packageQuantity: 395,
+      packageUnit: "g",
+      packagePrice: 7.5,
+      stockQuantity: 1185,
+      minStockAlert: 790,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject negative stockQuantity
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_stock_neg").set({
+      userId: ALICE_UID,
+      name: "Açúcar",
+      category: "Secos",
+      packageQuantity: 1000,
+      packageUnit: "g",
+      packagePrice: 5.0,
+      stockQuantity: -10,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject negative minStockAlert on update
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ingredients").doc("ing_stock_1").update({
+      minStockAlert: -5,
+      updatedAt: updated,
+    })
+  );
+
+  // Valid stock movement IN and OUT
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("stock_movements").doc("mov_in_1").set(
+      validStockMovementPayload(ALICE_UID, created)
+    )
+  );
+  const manualOut = validStockMovementPayload(ALICE_UID, updated, {
+    movementType: "OUT",
+    unitsCount: 1,
+    unitQuantity: 395,
+    totalQuantity: 395,
+    source: "MANUAL",
+  });
+  delete manualOut.brand;
+  delete manualOut.notes;
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("stock_movements").doc("mov_out_1").set(manualOut)
+  );
+
+  // Reject updates (immutable ledger)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("stock_movements").doc("mov_in_1").update({
+      unitsCount: 99,
+      updatedAt: updated,
+    })
+  );
+
+  // Reject invalid movementType, unitsCount <= 0, invalid source, invalid unit
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("stock_movements").doc("mov_bad_type").set(
+      validStockMovementPayload(ALICE_UID, created, { movementType: "ADJUST" })
+    )
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("stock_movements").doc("mov_bad_units").set(
+      validStockMovementPayload(ALICE_UID, created, { unitsCount: 0 })
+    )
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("stock_movements").doc("mov_bad_src").set(
+      validStockMovementPayload(ALICE_UID, created, { source: "CSV" })
+    )
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("stock_movements").doc("mov_bad_unit").set(
+      validStockMovementPayload(ALICE_UID, created, { unit: "lata" })
+    )
+  );
+
+  // Cross-user isolation
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("stock_movements").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("stock_movements").doc("mov_bob_hack").set(
+      validStockMovementPayload(ALICE_UID, created)
+    )
+  );
+
+  // Owner can delete movement
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("stock_movements").doc("mov_out_1").delete()
+  );
+});
+

@@ -123,6 +123,24 @@ service cloud.firestore {
              isPosNumber(data.packageQuantity) &&
              isValidUnit(data.packageUnit) &&
              isNonNegNumber(data.packagePrice) &&
+             (!('stockQuantity' in data) || isNonNegNumber(data.stockQuantity)) &&
+             (!('minStockAlert' in data) || isNonNegNumber(data.minStockAlert)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStockMovement(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.ingredientId is string && isValidId(data.ingredientId) &&
+             data.ingredientName is string && data.ingredientName.size() >= 1 && data.ingredientName.size() <= 120 &&
+             (!('brand' in data) || (data.brand is string && data.brand.size() <= 80)) &&
+             data.movementType in ['IN', 'OUT'] &&
+             isPosNumber(data.unitsCount) &&
+             isPosNumber(data.unitQuantity) &&
+             isPosNumber(data.totalQuantity) &&
+             isValidUnit(data.unit) &&
+             data.source in ['AI_PHOTO', 'MANUAL'] &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -361,7 +379,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'name', 'category', 'brand', 'purchaseLocation',
-                         'packageQuantity', 'packageUnit', 'packagePrice', 'createdAt', 'updatedAt'
+                         'packageQuantity', 'packageUnit', 'packagePrice',
+                         'stockQuantity', 'minStockAlert', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidIngredient(incoming(), userId);
       allow update: if hasBakeryAccess(userId) &&
@@ -371,7 +390,8 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'name', 'category', 'brand', 'purchaseLocation',
-                         'packageQuantity', 'packageUnit', 'packagePrice', 'updatedAt'
+                         'packageQuantity', 'packageUnit', 'packagePrice',
+                         'stockQuantity', 'minStockAlert', 'updatedAt'
                        ]);
       allow delete: if hasBakeryAccess(userId) && isValidId(ingredientId);
     }
@@ -519,6 +539,26 @@ service cloud.firestore {
                          'notes', 'updatedAt'
                        ]);
       allow delete: if hasBakeryAccess(userId) && isValidId(entryId);
+    }
+
+    match /users/{userId}/stock_movements/{movementId} {
+      allow list: if hasBakeryAccess(userId);
+      allow get: if hasBakeryAccess(userId) && isValidId(movementId);
+      allow create: if hasBakeryAccess(userId) &&
+                       isValidId(movementId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'ingredientId', 'ingredientName', 'movementType',
+                         'unitsCount', 'unitQuantity', 'totalQuantity', 'unit',
+                         'source', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'ingredientId', 'ingredientName', 'brand',
+                         'movementType', 'unitsCount', 'unitQuantity', 'totalQuantity',
+                         'unit', 'source', 'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidStockMovement(incoming(), userId);
+      allow update: if false;
+      allow delete: if hasBakeryAccess(userId) && isValidId(movementId);
     }
   }
 }

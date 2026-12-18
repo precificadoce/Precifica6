@@ -109,6 +109,8 @@
           "enum": ["g", "kg", "ml", "L", "un"]
         },
         "packagePrice": { "type": "number" },
+        "stockQuantity": { "type": "number", "description": "Saldo atual em estoque na unidade packageUnit (opcional, >= 0)." },
+        "minStockAlert": { "type": "number", "description": "Quantidade mínima para alerta de estoque baixo na unidade packageUnit (opcional, >= 0)." },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -449,6 +451,39 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StockMovementDoc": {
+      "title": "StockMovementDoc",
+      "description": "Registro imutável de movimentação de entrada ou baixa de estoque.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ingredientId": { "type": "string" },
+        "ingredientName": { "type": "string" },
+        "brand": { "type": "string", "description": "Marca informada ou identificada (opcional)." },
+        "movementType": { "type": "string", "enum": ["IN", "OUT"] },
+        "unitsCount": { "type": "number", "description": "Quantidade de embalagens/unidades movimentadas (> 0)." },
+        "unitQuantity": { "type": "number", "description": "Tamanho de cada embalagem/unidade (> 0)." },
+        "totalQuantity": { "type": "number", "description": "Total movimentado na unidade informada (> 0)." },
+        "unit": { "type": "string", "enum": ["g", "kg", "ml", "L", "un"] },
+        "source": { "type": "string", "enum": ["AI_PHOTO", "MANUAL"] },
+        "notes": { "type": "string", "description": "Observação opcional." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "ingredientId",
+        "ingredientName",
+        "movementType",
+        "unitsCount",
+        "unitQuantity",
+        "totalQuantity",
+        "unit",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -487,6 +522,10 @@
     "/users/{userId}/financial_entries/{entryId}": {
       "schema": { "$ref": "#/entities/FinancialEntryDoc" },
       "description": "Lançamentos financeiros de receitas e despesas da confeitaria."
+    },
+    "/users/{userId}/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovementDoc" },
+      "description": "Histórico imutável de entradas e baixas de estoque."
     }
   }
 }

@@ -12,6 +12,7 @@ import com.example.data.ai.ParsedRecipeDraft
 import com.example.data.ai.ParsedRecipeIngredientDraft
 import com.example.data.ai.PrecificaAiService
 import com.example.data.ai.ScannedReceiptIngredient
+import com.example.data.ai.ScannedStockItem
 import com.example.data.local.PrecificaDoceDatabase
 import com.example.data.preferences.BusinessSettings
 import com.example.data.preferences.BusinessSettingsRepository
@@ -24,6 +25,7 @@ import com.example.data.remote.CloudRecipe
 import com.example.data.remote.CloudRecipeItem
 import com.example.data.remote.CloudRecipeWithItems
 import com.example.data.remote.CloudQuoteWithItems
+import com.example.data.remote.CloudStockMovement
 import com.example.data.remote.FirestorePrecificaRepository
 import com.example.domain.GasCylinderType
 import com.example.domain.GasUsageMode
@@ -75,6 +77,7 @@ data class PrecificaUiState(
     val ingredients: List<CloudIngredient> = emptyList(),
     val quotes: List<PricedQuote> = emptyList(),
     val financialEntries: List<CloudFinancialEntry> = emptyList(),
+    val stockMovements: List<CloudStockMovement> = emptyList(),
     val settings: BusinessSettings = BusinessSettings(),
     val averageMarginPercent: Double = 0.0,
     val userEmail: String? = null,
@@ -95,6 +98,14 @@ sealed interface ReceiptScanUiState {
     data class Ready(val items: List<ScannedReceiptIngredient>) : ReceiptScanUiState
     data object Saving : ReceiptScanUiState
     data class Error(val message: String) : ReceiptScanUiState
+}
+
+sealed interface StockScanUiState {
+    data object Idle : StockScanUiState
+    data object Loading : StockScanUiState
+    data class Ready(val item: ScannedStockItem) : StockScanUiState
+    data object Saving : StockScanUiState
+    data class Error(val message: String) : StockScanUiState
 }
 
 sealed interface RecipeAiUiState {
@@ -138,6 +149,9 @@ class PrecificaViewModel(
 
     private val _receiptScanState = MutableStateFlow<ReceiptScanUiState>(ReceiptScanUiState.Idle)
     val receiptScanState: StateFlow<ReceiptScanUiState> = _receiptScanState.asStateFlow()
+
+    private val _stockScanState = MutableStateFlow<StockScanUiState>(StockScanUiState.Idle)
+    val stockScanState: StateFlow<StockScanUiState> = _stockScanState.asStateFlow()
 
     private val _recipeAiState = MutableStateFlow<RecipeAiUiState>(RecipeAiUiState.Idle)
     val recipeAiState: StateFlow<RecipeAiUiState> = _recipeAiState.asStateFlow()
@@ -262,6 +276,15 @@ class PrecificaViewModel(
             }
     }
 
+    private val stockMovementsStream = activeOwnerIdState.flatMapLatest { ownerId ->
+        cloudRepository.observeStockMovements(ownerId)
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleSharedStreamFailure(ownerId, "estoque", e)
+                emit(emptyList())
+            }
+    }
+
     private val cloudSettingsStream = activeOwnerIdState.flatMapLatest { ownerId ->
         cloudRepository.observeSettings(ownerId)
             .catch { e ->
@@ -295,6 +318,7 @@ class PrecificaViewModel(
         ingredientsStream,
         quotesStream,
         financialEntriesStream,
+        stockMovementsStream,
         cloudSettingsStream,
         settingsRepository.settingsFlow,
         activeOwnerIdState,
@@ -311,15 +335,17 @@ class PrecificaViewModel(
         val quoteList = values[2] as List<CloudQuoteWithItems>
         @Suppress("UNCHECKED_CAST")
         val financialEntryList = values[3] as List<CloudFinancialEntry>
-        val cloudSettings = values[4] as com.example.data.remote.CloudBusinessSettings?
-        val localSettings = values[5] as BusinessSettings
-        val activeOwnerId = (values[6] as String).ifBlank { currentUserId }
         @Suppress("UNCHECKED_CAST")
-        val outgoingInvites = values[7] as List<CloudBakeryInvite>
+        val stockMovementList = values[4] as List<CloudStockMovement>
+        val cloudSettings = values[5] as com.example.data.remote.CloudBusinessSettings?
+        val localSettings = values[6] as BusinessSettings
+        val activeOwnerId = (values[7] as String).ifBlank { currentUserId }
         @Suppress("UNCHECKED_CAST")
-        val incomingInvites = values[8] as List<CloudBakeryInvite>
-        val syncError = values[9] as String?
-        val isSharingBusy = values[10] as Boolean
+        val outgoingInvites = values[8] as List<CloudBakeryInvite>
+        @Suppress("UNCHECKED_CAST")
+        val incomingInvites = values[9] as List<CloudBakeryInvite>
+        val syncError = values[10] as String?
+        val isSharingBusy = values[11] as Boolean
 
         val isShared = activeOwnerId != currentUserId
         val activeSharedInvite = if (isShared) {
@@ -365,6 +391,7 @@ class PrecificaViewModel(
             ingredients = ingredientList,
             quotes = pricedQuotes,
             financialEntries = financialEntryList,
+            stockMovements = stockMovementList,
             settings = effectiveSettings,
             averageMarginPercent = avgMargin,
             userEmail = userEmail,
@@ -578,9 +605,12 @@ class PrecificaViewModel(
         packageQuantity: Double,
         packageUnit: String,
         packagePrice: Double,
+        stockQuantity: Double? = null,
+        minStockAlert: Double? = null,
         onSaved: (CloudIngredient) -> Unit = {}
     ) {
         val ownerId = targetBakeryOwnerId()
+        val existing = if (id.isNotBlank()) uiState.value.ingredients.firstOrNull { it.id == id } else null
         val candidate = CloudIngredient(
             id = id,
             userId = ownerId,
@@ -590,7 +620,9 @@ class PrecificaViewModel(
             purchaseLocation = purchaseLocation.trim(),
             packageQuantity = packageQuantity,
             packageUnit = packageUnit,
-            packagePrice = packagePrice
+            packagePrice = packagePrice,
+            stockQuantity = (stockQuantity ?: existing?.stockQuantity ?: 0.0).coerceAtLeast(0.0),
+            minStockAlert = (minStockAlert ?: existing?.minStockAlert ?: 0.0).coerceAtLeast(0.0)
         )
         viewModelScope.launch {
             cloudRepository.saveIngredient(
@@ -1117,6 +1149,99 @@ class PrecificaViewModel(
                     lastError?.localizedMessage ?: "Não foi possível salvar os insumos."
                 )
             }
+        }
+    }
+
+    fun resetStockScan() {
+        _stockScanState.value = StockScanUiState.Idle
+    }
+
+    fun scanStockPhoto(bitmap: Bitmap, movementType: String, extraNote: String = "") {
+        viewModelScope.launch {
+            _stockScanState.value = StockScanUiState.Loading
+            try {
+                val state = uiState.value
+                val item = aiService.identifyStockItemFromImage(
+                    bitmap = bitmap,
+                    movementType = movementType,
+                    extraNote = extraNote,
+                    catalogIngredients = state.ingredients,
+                    ingredientCategories = state.settings.ingredientCategories
+                )
+                if (item.productName.isBlank()) {
+                    _stockScanState.value = StockScanUiState.Error(
+                        "Não foi possível identificar o produto nesta foto. Tente aproximar o rótulo."
+                    )
+                } else {
+                    _stockScanState.value = StockScanUiState.Ready(item)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_TAG, "Stock photo scan timed out", e)
+                _stockScanState.value = StockScanUiState.Error(
+                    "A análise da foto demorou muito e expirou. Tente novamente."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_TAG, "Stock photo scan failed", e)
+                _stockScanState.value = StockScanUiState.Error(
+                    e.localizedMessage ?: "Não foi possível analisar a foto com a IA."
+                )
+            }
+        }
+    }
+
+    fun confirmStockMovement(
+        existingIngredient: CloudIngredient?,
+        productName: String,
+        category: String,
+        brand: String,
+        movementType: String,
+        unitsCount: Double,
+        unitQuantity: Double,
+        unitSymbol: String,
+        source: String,
+        notes: String,
+        newMinStockAlert: Double? = null,
+        onCompleted: () -> Unit = {}
+    ) {
+        val ownerId = targetBakeryOwnerId()
+        viewModelScope.launch {
+            _stockScanState.value = StockScanUiState.Saving
+            cloudRepository.applyStockMovement(
+                userId = ownerId,
+                existingIngredient = existingIngredient,
+                productName = productName,
+                category = category,
+                brand = brand,
+                movementType = movementType,
+                unitsCount = unitsCount,
+                unitQuantity = unitQuantity,
+                unitSymbol = unitSymbol,
+                source = source,
+                notes = notes,
+                newMinStockAlert = newMinStockAlert
+            ).onSuccess {
+                val actionLabel = if (movementType == CloudStockMovement.TYPE_OUT) "Baixa" else "Entrada"
+                _feedbackMessage.value = "$actionLabel de estoque registrada!"
+                _stockScanState.value = StockScanUiState.Idle
+                onCompleted()
+            }.onFailure { err ->
+                _stockScanState.value = StockScanUiState.Error(
+                    err.localizedMessage ?: "Erro ao atualizar o estoque."
+                )
+            }
+        }
+    }
+
+    fun deleteStockMovement(movementId: String) {
+        val ownerId = targetBakeryOwnerId()
+        viewModelScope.launch {
+            cloudRepository.deleteStockMovement(ownerId, movementId)
+                .onSuccess { _feedbackMessage.value = "Registro removido do histórico." }
+                .onFailure { err ->
+                    _feedbackMessage.value = "Erro ao remover registro: ${err.localizedMessage ?: "tente novamente"}"
+                }
         }
     }
 

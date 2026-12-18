@@ -119,6 +119,7 @@ fun PrecificaDoceApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
     val receiptScanState by viewModel.receiptScanState.collectAsStateWithLifecycle()
+    val stockScanState by viewModel.stockScanState.collectAsStateWithLifecycle()
     val recipeAiState by viewModel.recipeAiState.collectAsStateWithLifecycle()
     val advisorState by viewModel.advisorState.collectAsStateWithLifecycle()
     val quoteWhatsAppState by viewModel.quoteWhatsAppState.collectAsStateWithLifecycle()
@@ -392,7 +393,9 @@ fun PrecificaDoceApp(
                             IngredientsScreen(
                                 ingredients = uiState.ingredients,
                                 categories = uiState.settings.ingredientCategories,
+                                stockMovements = uiState.stockMovements,
                                 receiptScanState = receiptScanState,
+                                stockScanState = stockScanState,
                                 onScanReceipt = { bitmap, note ->
                                     viewModel.scanReceiptImage(bitmap, note)
                                 },
@@ -400,6 +403,27 @@ fun PrecificaDoceApp(
                                     viewModel.saveScannedIngredients(items, onDone)
                                 },
                                 onResetReceiptScan = { viewModel.resetReceiptScan() },
+                                onScanStockPhoto = { bitmap, movementType, note ->
+                                    viewModel.scanStockPhoto(bitmap, movementType, note)
+                                },
+                                onConfirmStockMovement = { existingIng, name, cat, brand, movType, units, unitQty, unitSym, source, notes, minAlert, onDone ->
+                                    viewModel.confirmStockMovement(
+                                        existingIngredient = existingIng,
+                                        productName = name,
+                                        category = cat,
+                                        brand = brand,
+                                        movementType = movType,
+                                        unitsCount = units,
+                                        unitQuantity = unitQty,
+                                        unitSymbol = unitSym,
+                                        source = source,
+                                        notes = notes,
+                                        newMinStockAlert = minAlert,
+                                        onCompleted = onDone
+                                    )
+                                },
+                                onResetStockScan = { viewModel.resetStockScan() },
+                                onDeleteStockMovement = { viewModel.deleteStockMovement(it) },
                                 onSaveIngredient = { id, name, cat, brand, location, qty, unit, price ->
                                     viewModel.saveIngredient(id, name, cat, brand, location, qty, unit, price)
                                 },

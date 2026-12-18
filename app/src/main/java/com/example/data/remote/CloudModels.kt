@@ -23,6 +23,8 @@ data class CloudIngredient(
     val packageQuantity: Double = 1.0,
     val packageUnit: String = "g",
     val packagePrice: Double = 0.0,
+    val stockQuantity: Double = 0.0,
+    val minStockAlert: Double = 0.0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -237,4 +239,31 @@ data class CloudFinancialEntry(
         )
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class CloudStockMovement(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val ingredientId: String = "",
+    val ingredientName: String = "",
+    val brand: String = "",
+    val movementType: String = TYPE_IN,
+    val unitsCount: Double = 1.0,
+    val unitQuantity: Double = 1.0,
+    val totalQuantity: Double = 1.0,
+    val unit: String = "un",
+    val source: String = SOURCE_AI_PHOTO,
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        const val TYPE_IN = "IN"
+        const val TYPE_OUT = "OUT"
+        const val SOURCE_AI_PHOTO = "AI_PHOTO"
+        const val SOURCE_MANUAL = "MANUAL"
+    }
+}
+
 
