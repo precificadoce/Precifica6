@@ -58,16 +58,21 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import com.example.data.ai.ScannedReceiptIngredient
 import com.example.data.remote.CloudIngredient
 import com.example.data.remote.CloudStockMovement
+import com.example.data.remote.FirestorePrecificaRepository
 import com.example.domain.MeasurementUnit
 import com.example.domain.PricingCalculator
 import com.example.ui.components.CategoryFilterRow
+import com.example.ui.components.EditMinStockDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ManageCategoriesDialog
 import com.example.ui.components.MoneyText
 import com.example.ui.components.ReceiptScannerAiDialog
 import com.example.ui.components.StockAiDialog
 import com.example.ui.components.StockFilter
+import com.example.ui.components.StockShoppingListDialog
+import com.example.ui.components.StockStatus
 import com.example.ui.components.StockSubTab
+import com.example.ui.components.computeStockStatus
 import com.example.ui.components.stockSectionItems
 import com.example.viewmodel.ReceiptScanUiState
 import com.example.viewmodel.StockScanUiState
@@ -83,6 +88,7 @@ private enum class IngredientsTab(val label: String) {
 fun IngredientsScreen(
     ingredients: List<CloudIngredient>,
     categories: List<String>,
+    businessName: String = "PrecificaDoce",
     stockMovements: List<CloudStockMovement> = emptyList(),
     receiptScanState: ReceiptScanUiState = ReceiptScanUiState.Idle,
     stockScanState: StockScanUiState = StockScanUiState.Idle,
@@ -90,20 +96,12 @@ fun IngredientsScreen(
     onSaveScannedIngredients: (List<ScannedReceiptIngredient>, () -> Unit) -> Unit = { _, _ -> },
     onResetReceiptScan: () -> Unit = {},
     onScanStockPhoto: (Bitmap, String, String) -> Unit = { _, _, _ -> },
-    onConfirmStockMovement: (
-        existingIngredient: CloudIngredient?,
-        productName: String,
-        category: String,
-        brand: String,
+    onConfirmStockBatch: (
+        entries: List<FirestorePrecificaRepository.StockBatchEntry>,
         movementType: String,
-        unitsCount: Double,
-        unitQuantity: Double,
-        unitSymbol: String,
-        source: String,
-        notes: String,
-        newMinStockAlert: Double?,
         onDone: () -> Unit
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    ) -> Unit = { _, _, _ -> },
+    onUpdateMinStock: (String, Double) -> Unit = { _, _ -> },
     onResetStockScan: () -> Unit = {},
     onDeleteStockMovement: (String) -> Unit = {},
     onSaveIngredient: (String, String, String, String, String, Double, String, Double) -> Unit,
@@ -125,6 +123,8 @@ fun IngredientsScreen(
     var showFormDialog by remember(openCreateTrigger) { mutableStateOf(openCreateTrigger > 0) }
     var showReceiptScanner by remember { mutableStateOf(false) }
     var stockDialogConfig by remember { mutableStateOf<Pair<String, CloudIngredient?>?>(null) }
+    var editingMinStockIngredient by remember { mutableStateOf<CloudIngredient?>(null) }
+    var showShoppingListDialog by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Pair<CloudIngredient, Int>?>(null) }
     var pendingDeleteMovement by remember { mutableStateOf<CloudStockMovement?>(null) }
@@ -169,8 +169,8 @@ fun IngredientsScreen(
                     icon = { Icon(Icons.Default.Inventory2, contentDescription = null) },
                     modifier = Modifier.testTag("ingredients_tab_stock")
                 ) {
-                    val lowCount = ingredients.count { it.minStockAlert > 0.0 && it.stockQuantity <= it.minStockAlert }
-                    Text(if (lowCount > 0) "Estoque ($lowCount)" else IngredientsTab.STOCK.label)
+                    val urgentCount = ingredients.count { computeStockStatus(it) == StockStatus.URGENT }
+                    Text(if (urgentCount > 0) "Estoque ($urgentCount)" else IngredientsTab.STOCK.label)
                 }
             }
         }
@@ -190,6 +190,8 @@ fun IngredientsScreen(
                     onResetStockScan()
                     stockDialogConfig = CloudStockMovement.TYPE_OUT to ing
                 },
+                onEditMinStock = { ing -> editingMinStockIngredient = ing },
+                onOpenShoppingList = { showShoppingListDialog = true },
                 onDeleteMovement = { mov -> pendingDeleteMovement = mov }
             )
         } else {
@@ -390,10 +392,8 @@ fun IngredientsScreen(
             initialMovementType = initialType,
             initialIngredient = initialIng,
             onScanPhoto = onScanStockPhoto,
-            onConfirmMovement = { existingIng, name, cat, brand, movType, units, unitQty, unitSym, source, notes, minAlert ->
-                onConfirmStockMovement(
-                    existingIng, name, cat, brand, movType, units, unitQty, unitSym, source, notes, minAlert
-                ) {
+            onConfirmBatch = { entries, movType ->
+                onConfirmStockBatch(entries, movType) {
                     stockDialogConfig = null
                 }
             },
@@ -401,6 +401,25 @@ fun IngredientsScreen(
                 onResetStockScan()
                 stockDialogConfig = null
             }
+        )
+    }
+
+    editingMinStockIngredient?.let { ing ->
+        EditMinStockDialog(
+            ingredient = ing,
+            onDismiss = { editingMinStockIngredient = null },
+            onSave = { minVal ->
+                onUpdateMinStock(ing.id, minVal)
+                editingMinStockIngredient = null
+            }
+        )
+    }
+
+    if (showShoppingListDialog) {
+        StockShoppingListDialog(
+            ingredients = ingredients,
+            businessName = businessName,
+            onDismiss = { showShoppingListDialog = false }
         )
     }
 

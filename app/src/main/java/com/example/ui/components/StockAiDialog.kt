@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,16 +24,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.filled.RemoveCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -58,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,13 +80,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import com.example.data.ai.ScannedStockItem
 import com.example.data.remote.CloudIngredient
 import com.example.data.remote.CloudStockMovement
+import com.example.data.remote.FirestorePrecificaRepository
 import com.example.domain.MeasurementUnit
 import com.example.domain.PricingCalculator
 import com.example.util.MediaAndPrintHelper
 import com.example.viewmodel.StockScanUiState
 import java.io.File
+import java.util.UUID
+
+private data class EditableStockDraft(
+    val id: String = UUID.randomUUID().toString(),
+    val matchedIngredientId: String? = null,
+    val productName: String = "",
+    val brand: String = "",
+    val category: String = "Outros",
+    val unitsCountText: String = "1",
+    val unitQtyText: String = "1",
+    val unitSymbol: String = "un",
+    val minStockText: String = "",
+    val notes: String = "",
+    val fromAi: Boolean = false,
+    val selected: Boolean = true
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,19 +115,7 @@ fun StockAiDialog(
     initialMovementType: String,
     initialIngredient: CloudIngredient? = null,
     onScanPhoto: (Bitmap, String, String) -> Unit,
-    onConfirmMovement: (
-        existingIngredient: CloudIngredient?,
-        productName: String,
-        category: String,
-        brand: String,
-        movementType: String,
-        unitsCount: Double,
-        unitQuantity: Double,
-        unitSymbol: String,
-        source: String,
-        notes: String,
-        newMinStockAlert: Double?
-    ) -> Unit,
+    onConfirmBatch: (List<FirestorePrecificaRepository.StockBatchEntry>, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -115,78 +126,56 @@ fun StockAiDialog(
     var extraHint by remember { mutableStateOf("") }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
-
-    var matchedIngredientId by remember { mutableStateOf(initialIngredient?.id) }
-    var productName by remember { mutableStateOf(initialIngredient?.name.orEmpty()) }
-    var brand by remember { mutableStateOf(initialIngredient?.brand.orEmpty()) }
-    var category by remember { mutableStateOf(initialIngredient?.category ?: editableCats.first()) }
-    var unitsCountText by remember { mutableStateOf("1") }
-    var unitQtyText by remember {
-        mutableStateOf(
-            initialIngredient?.packageQuantity?.let { PricingCalculator.formatQuantity(it) } ?: "395"
-        )
-    }
-    var selectedUnit by remember {
-        mutableStateOf(MeasurementUnit.fromSymbol(initialIngredient?.packageUnit ?: "g"))
-    }
-    var minStockText by remember {
-        mutableStateOf(
-            initialIngredient?.minStockAlert?.takeIf { it > 0.0 }?.let { PricingCalculator.formatQuantity(it) }.orEmpty()
-        )
-    }
-    var notes by remember { mutableStateOf("") }
-    var usedAiScan by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
-    var showIngredientPicker by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state) {
-        if (state is StockScanUiState.Ready) {
-            val item = state.item
-            matchedIngredientId = item.matchedIngredientId ?: initialIngredient?.id
-            val linked = matchedIngredientId?.let { id -> ingredients.firstOrNull { it.id == id } }
-            productName = item.productName.ifBlank { linked?.name.orEmpty() }
-            brand = item.brand.ifBlank { linked?.brand.orEmpty() }
-            category = item.category.ifBlank { linked?.category ?: editableCats.first() }
-            unitsCountText = formatEditableStockNumber(item.unitsCount)
-            unitQtyText = formatEditableStockNumber(item.packageQuantity)
-            selectedUnit = MeasurementUnit.fromSymbol(item.packageUnit)
-            if (linked != null && linked.minStockAlert > 0.0) {
-                minStockText = formatEditableStockNumber(linked.minStockAlert)
+    val drafts = remember {
+        mutableStateListOf<EditableStockDraft>().apply {
+            if (initialIngredient != null) {
+                add(
+                    EditableStockDraft(
+                        matchedIngredientId = initialIngredient.id,
+                        productName = initialIngredient.name,
+                        brand = initialIngredient.brand,
+                        category = initialIngredient.category,
+                        unitsCountText = "1",
+                        unitQtyText = formatEditableStockNumber(initialIngredient.packageQuantity),
+                        unitSymbol = initialIngredient.packageUnit,
+                        minStockText = initialIngredient.minStockAlert
+                            .takeIf { it > 0.0 }
+                            ?.let { formatEditableStockNumber(it) }
+                            .orEmpty(),
+                        fromAi = false,
+                        selected = true
+                    )
+                )
             }
-            if (item.notes.isNotBlank()) {
-                notes = item.notes
-            }
-            usedAiScan = true
-            formError = null
         }
     }
 
-    val linkedIngredient = remember(matchedIngredientId, ingredients) {
-        matchedIngredientId?.let { id -> ingredients.firstOrNull { it.id == id } }
+    var showPhotoStep by remember { mutableStateOf(initialIngredient == null) }
+    var expandedItemId by remember { mutableStateOf<String?>(initialIngredient?.id?.let { drafts.firstOrNull()?.id }) }
+    var pickingForItemId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state) {
+        if (state is StockScanUiState.Ready) {
+            val newDrafts = state.items.map { item -> item.toDraft() }
+            if (newDrafts.isNotEmpty()) {
+                drafts.addAll(newDrafts)
+                showPhotoStep = false
+                selectedBitmap = null
+                extraHint = ""
+                if (newDrafts.size == 1) {
+                    expandedItemId = newDrafts.first().id
+                }
+                formError = null
+            }
+        }
     }
 
     val isOut = movementType == CloudStockMovement.TYPE_OUT
     val isLoading = state is StockScanUiState.Loading
     val isSaving = state is StockScanUiState.Saving
-    val parsedUnits = parseStockDouble(unitsCountText)
-    val parsedUnitQty = parseStockDouble(unitQtyText)
-    val totalDelta = (parsedUnits.coerceAtLeast(0.0) * parsedUnitQty.coerceAtLeast(0.0))
-    val parsedMinAlert = if (minStockText.isBlank()) null else parseStockDouble(minStockText).coerceAtLeast(0.0)
-
-    val predictedStock = remember(linkedIngredient, totalDelta, selectedUnit, isOut) {
-        if (linkedIngredient == null) {
-            if (isOut) 0.0 else totalDelta
-        } else {
-            val targetUnit = MeasurementUnit.fromSymbol(linkedIngredient.packageUnit)
-            val deltaInTarget = if (selectedUnit.isCompatibleWith(targetUnit)) {
-                (totalDelta * selectedUnit.toBaseFactor) / targetUnit.toBaseFactor
-            } else {
-                totalDelta
-            }
-            if (isOut) (linkedIngredient.stockQuantity - deltaInTarget).coerceAtLeast(0.0)
-            else linkedIngredient.stockQuantity + deltaInTarget
-        }
-    }
+    val selectedCount = drafts.count { it.selected }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -194,6 +183,7 @@ fun StockAiDialog(
         if (uri != null) {
             selectedBitmap = MediaAndPrintHelper.decodeBitmapFromUriForAi(context, uri)
             permissionMessage = null
+            showPhotoStep = true
         }
     }
 
@@ -205,6 +195,7 @@ fun StockAiDialog(
         if (success && file != null) {
             selectedBitmap = MediaAndPrintHelper.decodeBitmapFromFileForAi(file)
             permissionMessage = null
+            showPhotoStep = true
         } else {
             file?.delete()
         }
@@ -218,7 +209,7 @@ fun StockAiDialog(
             pendingCameraFile = file
             cameraLauncher.launch(uri)
         } else {
-            permissionMessage = "Permissão de câmera negada. Você pode escolher da galeria ou preencher abaixo."
+            permissionMessage = "Permissão de câmera negada. Você pode escolher da galeria."
         }
     }
 
@@ -246,7 +237,7 @@ fun StockAiDialog(
             tonalElevation = 4.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .padding(horizontal = 14.dp, vertical = 20.dp)
                 .heightIn(max = 760.dp)
         ) {
             Column(
@@ -255,6 +246,7 @@ fun StockAiDialog(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -284,6 +276,7 @@ fun StockAiDialog(
                     }
                 }
 
+                // Mode switch
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = !isOut,
@@ -319,543 +312,703 @@ fun StockAiDialog(
                     }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Photo capture block
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.fillMaxWidth()
+                if (showPhotoStep) {
+                    // STEP 1: Clean photo capture
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "1. Tire a foto do produto (opcional)",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
+                        val preview = selectedBitmap
+                        if (preview != null) {
+                            Image(
+                                bitmap = preview.asImageBitmap(),
+                                contentDescription = "Foto dos produtos para estoque",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(210.dp)
+                                    .clip(RoundedCornerShape(14.dp))
                             )
-
-                            val preview = selectedBitmap
-                            if (preview != null) {
-                                Image(
-                                    bitmap = preview.asImageBitmap(),
-                                    contentDescription = "Foto do produto para estoque",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(150.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(84.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.CameraAlt,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = "Fotografe a embalagem para a IA preencher",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(140.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                    .clickable { launchCamera() },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Button(
-                                    onClick = { launchCamera() },
-                                    enabled = !isLoading && !isSaving,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("stock_ai_camera_btn")
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(16.dp)
                                 ) {
-                                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Câmera")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        galleryLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    enabled = !isLoading && !isSaving,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("stock_ai_gallery_btn")
-                                ) {
-                                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Galeria")
-                                }
-                            }
-
-                            if (permissionMessage != null) {
-                                Text(
-                                    text = permissionMessage!!,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-
-                            if (preview != null) {
-                                OutlinedTextField(
-                                    value = extraHint,
-                                    onValueChange = { extraHint = it },
-                                    label = { Text("Dica opcional para a IA") },
-                                    placeholder = { Text("Ex: 3 latas de 395g") },
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("stock_ai_hint_input")
-                                )
-
-                                Button(
-                                    onClick = { onScanPhoto(preview, movementType, extraHint) },
-                                    enabled = !isLoading && !isSaving,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("stock_ai_analyze_btn")
-                                ) {
-                                    if (isLoading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Analisando produto...")
-                                    } else {
-                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Identificar com IA")
-                                    }
-                                }
-                            }
-
-                            if (state is StockScanUiState.Error) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
+                                    Icon(
+                                        Icons.Default.CameraAlt,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(32.dp)
+                                    )
                                     Text(
-                                        text = state.message,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        text = "Fotografe um ou vários produtos juntos",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "A IA monta a lista inteira automaticamente para você confirmar.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(10.dp)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            if (state is StockScanUiState.Ready) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier.fillMaxWidth()
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { launchCamera() },
+                                enabled = !isLoading && !isSaving,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("stock_ai_camera_btn")
+                            ) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Câmera")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    galleryLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                enabled = !isLoading && !isSaving,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("stock_ai_gallery_btn")
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Galeria")
+                            }
+                        }
+
+                        if (permissionMessage != null) {
+                            Text(
+                                text = permissionMessage!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        if (preview != null) {
+                            OutlinedTextField(
+                                value = extraHint,
+                                onValueChange = { extraHint = it },
+                                label = { Text("Dica opcional") },
+                                placeholder = { Text("Ex: 3 latas de leite condensado, 2 cremes de leite") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("stock_ai_hint_input")
+                            )
+                        }
+
+                        if (state is StockScanUiState.Error) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = state.message,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        if (preview != null) {
+                            Button(
+                                onClick = { onScanPhoto(preview, movementType, extraHint) },
+                                enabled = !isLoading && !isSaving,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("stock_ai_analyze_btn")
+                            ) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Identificando itens...")
+                                } else {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Identificar itens com IA")
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            if (drafts.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { showPhotoStep = false },
+                                    modifier = Modifier.testTag("stock_back_to_list_btn")
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.CheckCircle,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            modifier = Modifier.size(18.dp)
+                                    Text("Voltar para lista (${drafts.size})")
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = {
+                                        val blank = EditableStockDraft(
+                                            category = editableCats.first(),
+                                            unitQtyText = "395",
+                                            unitSymbol = "g"
                                         )
-                                        Text(
-                                            text = "Produto identificado pela IA. Confira e confirme abaixo!",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                                        )
-                                    }
+                                        drafts.add(blank)
+                                        expandedItemId = blank.id
+                                        showPhotoStep = false
+                                    },
+                                    modifier = Modifier.testTag("stock_manual_entry_btn")
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Ou preencher manualmente")
                                 }
                             }
                         }
                     }
-
-                    HorizontalDivider()
-
-                    // Confirmation form
+                } else {
+                    // STEP 2: Clean, compact editable list
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "2. Confirme os dados",
+                            text = "${drafts.size} item(ns) na lista",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
-                        if (ingredients.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             TextButton(
-                                onClick = { showIngredientPicker = true },
-                                modifier = Modifier.testTag("stock_link_ingredient_btn")
+                                onClick = { showPhotoStep = true },
+                                enabled = !isSaving,
+                                modifier = Modifier.testTag("stock_add_another_photo_btn")
                             ) {
-                                Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (linkedIngredient == null) "Vincular existente" else "Trocar")
+                                Text("+ Foto")
                             }
-                        }
-                    }
-
-                    if (linkedIngredient != null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            TextButton(
+                                onClick = {
+                                    val blank = EditableStockDraft(
+                                        category = editableCats.first(),
+                                        unitQtyText = "1",
+                                        unitSymbol = "un"
+                                    )
+                                    drafts.add(blank)
+                                    expandedItemId = blank.id
+                                },
+                                enabled = !isSaving,
+                                modifier = Modifier.testTag("stock_add_manual_item_btn")
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Vinculado ao catálogo",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Text(
-                                        text = "${linkedIngredient.name} (atual: ${PricingCalculator.formatQuantity(linkedIngredient.stockQuantity)} ${linkedIngredient.packageUnit})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { matchedIngredientId = null },
-                                    modifier = Modifier.testTag("stock_unlink_ingredient_btn")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "Desvincular do catálogo",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text("Item")
                             }
                         }
-                    } else if (!isOut) {
-                        Text(
-                            text = "Será criado como um novo insumo no catálogo.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
 
                     if (formError != null) {
-                        Text(
-                            text = formError!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = productName,
-                        onValueChange = {
-                            productName = it
-                            formError = null
-                        },
-                        label = { Text("Produto") },
-                        placeholder = { Text("Ex: Leite Condensado") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("stock_product_input")
-                    )
-
-                    OutlinedTextField(
-                        value = brand,
-                        onValueChange = { brand = it },
-                        label = { Text("Marca") },
-                        placeholder = { Text("Ex: Moça, Italac, Nestlé") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("stock_brand_input")
-                    )
-
-                    if (linkedIngredient == null) {
-                        Text("Categoria", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(editableCats) { cat ->
-                                FilterChip(
-                                    selected = category == cat,
-                                    onClick = { category = cat },
-                                    label = { Text(cat) }
-                                )
-                            }
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = unitsCountText,
-                            onValueChange = {
-                                unitsCountText = it
-                                formError = null
-                            },
-                            label = { Text("Qtd. emb./un.") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("stock_units_count_input")
-                        )
-                        OutlinedTextField(
-                            value = unitQtyText,
-                            onValueChange = {
-                                unitQtyText = it
-                                formError = null
-                            },
-                            label = { Text("Tam. embalagem") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("stock_unit_qty_input")
-                        )
-                    }
-
-                    Text("Unidade", style = MaterialTheme.typography.labelMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(MeasurementUnit.entries) { unit ->
-                            FilterChip(
-                                selected = selectedUnit == unit,
-                                onClick = { selectedUnit = unit },
-                                label = { Text(unit.symbol) }
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = formError!!,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
                             )
                         }
                     }
 
-                    if (totalDelta > 0.0) {
-                        val targetSymbol = linkedIngredient?.packageUnit ?: selectedUnit.symbol
-                        val highlightColor = if (isOut) {
-                            MaterialTheme.colorScheme.errorContainer
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        }
-                        val onHighlight = if (isOut) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        }
+                    if (state is StockScanUiState.Error) {
                         Surface(
-                            color = highlightColor,
+                            color = MaterialTheme.colorScheme.errorContainer,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            Text(
+                                text = state.message,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(drafts, key = { _, item -> item.id }) { idx, draft ->
+                            val linked = remember(draft.matchedIngredientId, ingredients) {
+                                draft.matchedIngredientId?.let { id -> ingredients.firstOrNull { it.id == id } }
+                            }
+                            val isExpanded = expandedItemId == draft.id
+                            val unitsVal = parseStockDouble(draft.unitsCountText)
+                            val qtyVal = parseStockDouble(draft.unitQtyText)
+                            val totalDelta = (unitsVal.coerceAtLeast(0.0) * qtyVal.coerceAtLeast(0.0))
+                            val predicted = computePredictedStock(linked, totalDelta, draft.unitSymbol, isOut)
+
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = if (draft.selected) {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
+                                },
+                                tonalElevation = 1.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("stock_batch_item_${draft.id}")
                             ) {
-                                Text(
-                                    text = "Total da ${if (isOut) "baixa" else "entrada"}: ${PricingCalculator.formatQuantity(parsedUnits)} × ${PricingCalculator.formatQuantity(parsedUnitQty)} ${selectedUnit.symbol} = ${PricingCalculator.formatQuantity(totalDelta)} ${selectedUnit.symbol}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = onHighlight
-                                )
-                                if (linkedIngredient != null) {
-                                    Text(
-                                        text = "Estoque: ${PricingCalculator.formatQuantity(linkedIngredient.stockQuantity)} $targetSymbol → ${PricingCalculator.formatQuantity(predictedStock)} $targetSymbol",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = onHighlight
-                                    )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    // Compact summary row
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = draft.selected,
+                                            onCheckedChange = { checked ->
+                                                drafts[idx] = draft.copy(selected = checked)
+                                            }
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable {
+                                                    expandedItemId = if (isExpanded) null else draft.id
+                                                }
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = draft.productName.ifBlank { "Novo item (toque para editar)" },
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Surface(
+                                                    color = if (linked != null) {
+                                                        MaterialTheme.colorScheme.secondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.tertiaryContainer
+                                                    },
+                                                    shape = MaterialTheme.shapes.extraSmall
+                                                ) {
+                                                    Text(
+                                                        text = if (linked != null) "Catálogo" else "Novo",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (linked != null) {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                                        },
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                            val subParts = listOfNotNull(
+                                                draft.brand.takeIf { it.isNotBlank() },
+                                                if (totalDelta > 0.0) {
+                                                    "${if (isOut) "−" else "+"}${PricingCalculator.formatQuantity(totalDelta)} ${draft.unitSymbol}"
+                                                } else null,
+                                                linked?.let {
+                                                    "→ ${PricingCalculator.formatQuantity(predicted)} ${it.packageUnit}"
+                                                }
+                                            )
+                                            if (subParts.isNotEmpty()) {
+                                                Text(
+                                                    text = subParts.joinToString(" • "),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isOut) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { expandedItemId = if (isExpanded) null else draft.id }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.Edit,
+                                                contentDescription = if (isExpanded) "Recolher" else "Editar detalhes",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { drafts.removeAt(idx) }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Remover item",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    // Compact inline qty × tam + unit (always quick to adjust)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            value = draft.unitsCountText,
+                                            onValueChange = {
+                                                drafts[idx] = draft.copy(unitsCountText = it)
+                                                formError = null
+                                            },
+                                            label = { Text("Qtd.") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true,
+                                            modifier = Modifier.weight(0.85f)
+                                        )
+                                        Text("×", style = MaterialTheme.typography.titleMedium)
+                                        OutlinedTextField(
+                                            value = draft.unitQtyText,
+                                            onValueChange = {
+                                                drafts[idx] = draft.copy(unitQtyText = it)
+                                                formError = null
+                                            },
+                                            label = { Text("Emb.") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1.1f)
+                                        )
+                                        val currentUnit = MeasurementUnit.fromSymbol(draft.unitSymbol)
+                                        FilterChip(
+                                            selected = true,
+                                            onClick = {
+                                                val units = MeasurementUnit.entries
+                                                val next = units[(units.indexOf(currentUnit) + 1) % units.size]
+                                                drafts[idx] = draft.copy(unitSymbol = next.symbol)
+                                            },
+                                            label = { Text(draft.unitSymbol) }
+                                        )
+                                    }
+
+                                    // Expandable details (keeps list super light!)
+                                    AnimatedVisibility(visible = isExpanded) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            HorizontalDivider()
+                                            OutlinedTextField(
+                                                value = draft.productName,
+                                                onValueChange = {
+                                                    drafts[idx] = draft.copy(productName = it)
+                                                    formError = null
+                                                },
+                                                label = { Text("Produto") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedTextField(
+                                                    value = draft.brand,
+                                                    onValueChange = { drafts[idx] = draft.copy(brand = it) },
+                                                    label = { Text("Marca") },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = draft.minStockText,
+                                                    onValueChange = { drafts[idx] = draft.copy(minStockText = it) },
+                                                    label = { Text("Est. mínimo (${linked?.packageUnit ?: draft.unitSymbol})") },
+                                                    placeholder = { Text("Opcional") },
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (ingredients.isNotEmpty()) {
+                                                    TextButton(onClick = { pickingForItemId = draft.id }) {
+                                                        Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(if (linked == null) "Vincular ao catálogo" else "Trocar vínculo")
+                                                    }
+                                                }
+                                                if (linked != null) {
+                                                    TextButton(
+                                                        onClick = { drafts[idx] = draft.copy(matchedIngredientId = null) }
+                                                    ) {
+                                                        Text("Criar como novo")
+                                                    }
+                                                }
+                                            }
+                                            if (linked == null) {
+                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    items(editableCats) { cat ->
+                                                        FilterChip(
+                                                            selected = draft.category == cat,
+                                                            onClick = { drafts[idx] = draft.copy(category = cat) },
+                                                            label = { Text(cat) }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            OutlinedTextField(
+                                                value = draft.notes,
+                                                onValueChange = { drafts[idx] = draft.copy(notes = it) },
+                                                label = { Text("Observação (opcional)") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = minStockText,
-                            onValueChange = { minStockText = it },
-                            label = { Text("Alerta mínimo (opc.)") },
-                            placeholder = { Text("Ex: 790") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("stock_min_alert_input")
-                        )
-                        OutlinedTextField(
-                            value = notes,
-                            onValueChange = { notes = it },
-                            label = { Text("Obs. (opc.)") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("stock_notes_input")
-                        )
-                    }
-                }
-
-                // Bottom action button
-                Button(
-                    onClick = {
-                        if (productName.isBlank() && linkedIngredient == null) {
-                            formError = "Informe o nome do produto ou vincule um insumo."
-                            return@Button
+                    // Bottom confirm button
+                    Button(
+                        onClick = {
+                            val chosen = drafts.filter { it.selected }
+                            if (chosen.isEmpty()) {
+                                formError = "Selecione ao menos 1 item para confirmar."
+                                return@Button
+                            }
+                            val entries = mutableListOf<FirestorePrecificaRepository.StockBatchEntry>()
+                            for (d in chosen) {
+                                val linked = d.matchedIngredientId?.let { id -> ingredients.firstOrNull { it.id == id } }
+                                val u = parseStockDouble(d.unitsCountText)
+                                val q = parseStockDouble(d.unitQtyText)
+                                if (d.productName.isBlank() && linked == null) {
+                                    formError = "Há um item sem nome. Toque em editar para preencher."
+                                    expandedItemId = d.id
+                                    return@Button
+                                }
+                                if (isOut && linked == null) {
+                                    formError = "Para dar baixa em \"${d.productName}\", vincule a um insumo do catálogo."
+                                    expandedItemId = d.id
+                                    return@Button
+                                }
+                                if (u <= 0.0 || q <= 0.0) {
+                                    formError = "Informe quantidades maiores que zero para \"${d.productName}\"."
+                                    return@Button
+                                }
+                                val minAlert = if (d.minStockText.isBlank()) null else parseStockDouble(d.minStockText).coerceAtLeast(0.0)
+                                entries.add(
+                                    FirestorePrecificaRepository.StockBatchEntry(
+                                        existingIngredient = linked,
+                                        productName = d.productName.trim().ifBlank { linked?.name.orEmpty() },
+                                        category = d.category,
+                                        brand = d.brand.trim(),
+                                        movementType = movementType,
+                                        unitsCount = u,
+                                        unitQuantity = q,
+                                        unitSymbol = d.unitSymbol,
+                                        source = if (d.fromAi) CloudStockMovement.SOURCE_AI_PHOTO else CloudStockMovement.SOURCE_MANUAL,
+                                        notes = d.notes.trim(),
+                                        newMinStockAlert = minAlert
+                                    )
+                                )
+                            }
+                            onConfirmBatch(entries, movementType)
+                        },
+                        enabled = !isLoading && !isSaving && selectedCount > 0,
+                        colors = if (isOut) {
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            )
+                        } else {
+                            ButtonDefaults.buttonColors()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("stock_confirm_btn")
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = if (isOut) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Salvando...")
+                        } else {
+                            Icon(
+                                imageVector = if (isOut) Icons.Default.RemoveCircle else Icons.Default.AddCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (isOut) "Dar baixa em $selectedCount item(ns)"
+                                else "Confirmar $selectedCount item(ns)"
+                            )
                         }
-                        if (isOut && linkedIngredient == null) {
-                            formError = "Para dar baixa, selecione um insumo do catálogo."
-                            return@Button
-                        }
-                        if (parsedUnits <= 0.0 || parsedUnitQty <= 0.0) {
-                            formError = "Informe quantidades maiores que zero."
-                            return@Button
-                        }
-                        onConfirmMovement(
-                            linkedIngredient,
-                            productName.trim().ifBlank { linkedIngredient?.name.orEmpty() },
-                            category,
-                            brand.trim(),
-                            movementType,
-                            parsedUnits,
-                            parsedUnitQty,
-                            selectedUnit.symbol,
-                            if (usedAiScan) CloudStockMovement.SOURCE_AI_PHOTO else CloudStockMovement.SOURCE_MANUAL,
-                            notes.trim(),
-                            parsedMinAlert
-                        )
-                    },
-                    enabled = !isLoading && !isSaving,
-                    colors = if (isOut) {
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError
-                        )
-                    } else {
-                        ButtonDefaults.buttonColors()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("stock_confirm_btn")
-                ) {
-                    if (isSaving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = if (isOut) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Salvando...")
-                    } else {
-                        Icon(
-                            imageVector = if (isOut) Icons.Default.RemoveCircle else Icons.Default.AddCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (isOut) "Confirmar Baixa (−)" else "Confirmar Entrada (+)")
                     }
                 }
             }
         }
     }
 
-    if (showIngredientPicker) {
-        AlertDialog(
-            onDismissRequest = { showIngredientPicker = false },
-            title = { Text("Selecionar insumo do catálogo") },
-            text = {
-                var query by remember { mutableStateOf("") }
-                val matches = remember(ingredients, query) {
-                    ingredients.filter {
-                        query.isBlank() ||
-                            it.name.contains(query, ignoreCase = true) ||
-                            it.brand.contains(query, ignoreCase = true)
+    pickingForItemId?.let { targetId ->
+        val targetIndex = drafts.indexOfFirst { it.id == targetId }
+        if (targetIndex >= 0) {
+            AlertDialog(
+                onDismissRequest = { pickingForItemId = null },
+                title = { Text("Vincular ao catálogo") },
+                text = {
+                    var query by remember { mutableStateOf("") }
+                    val matches = remember(ingredients, query) {
+                        ingredients.filter {
+                            query.isBlank() ||
+                                it.name.contains(query, ignoreCase = true) ||
+                                it.brand.contains(query, ignoreCase = true)
+                        }
                     }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("Buscar...") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 300.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        items(matches, key = { it.id }) { ing ->
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                tonalElevation = 1.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        matchedIngredientId = ing.id
-                                        productName = ing.name
-                                        if (ing.brand.isNotBlank()) brand = ing.brand
-                                        category = ing.category
-                                        unitQtyText = formatEditableStockNumber(ing.packageQuantity)
-                                        selectedUnit = MeasurementUnit.fromSymbol(ing.packageUnit)
-                                        minStockText = if (ing.minStockAlert > 0.0) {
-                                            formatEditableStockNumber(ing.minStockAlert)
-                                        } else ""
-                                        showIngredientPicker = false
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = { Text("Buscar...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(matches, key = { it.id }) { ing ->
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    tonalElevation = 1.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val cur = drafts[targetIndex]
+                                            drafts[targetIndex] = cur.copy(
+                                                matchedIngredientId = ing.id,
+                                                productName = ing.name,
+                                                brand = cur.brand.ifBlank { ing.brand },
+                                                category = ing.category,
+                                                unitQtyText = formatEditableStockNumber(ing.packageQuantity),
+                                                unitSymbol = ing.packageUnit,
+                                                minStockText = ing.minStockAlert
+                                                    .takeIf { it > 0.0 }
+                                                    ?.let { formatEditableStockNumber(it) }
+                                                    .orEmpty()
+                                            )
+                                            pickingForItemId = null
+                                        }
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        Text(
+                                            text = ing.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        val brandPart = if (ing.brand.isNotBlank()) "${ing.brand} • " else ""
+                                        Text(
+                                            text = "${brandPart}Saldo: ${PricingCalculator.formatQuantity(ing.stockQuantity)} ${ing.packageUnit}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
-                            ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                    Text(
-                                        text = ing.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    val brandPart = if (ing.brand.isNotBlank()) "${ing.brand} • " else ""
-                                    Text(
-                                        text = "${brandPart}Saldo: ${PricingCalculator.formatQuantity(ing.stockQuantity)} ${ing.packageUnit}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
                     }
+                },
+                confirmButton = {
+                    TextButton(onClick = { pickingForItemId = null }) {
+                        Text("Fechar")
+                    }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showIngredientPicker = false }) {
-                    Text("Fechar")
-                }
-            }
-        )
+            )
+        }
     }
+}
+
+private fun ScannedStockItem.toDraft(): EditableStockDraft = EditableStockDraft(
+    id = id,
+    matchedIngredientId = matchedIngredientId,
+    productName = productName,
+    brand = brand,
+    category = category,
+    unitsCountText = formatEditableStockNumber(unitsCount),
+    unitQtyText = formatEditableStockNumber(packageQuantity),
+    unitSymbol = packageUnit,
+    minStockText = minStockAlert?.takeIf { it > 0.0 }?.let { formatEditableStockNumber(it) }.orEmpty(),
+    notes = notes,
+    fromAi = true,
+    selected = selected
+)
+
+private fun computePredictedStock(
+    linked: CloudIngredient?,
+    totalDelta: Double,
+    unitSymbol: String,
+    isOut: Boolean
+): Double {
+    if (linked == null) return if (isOut) 0.0 else totalDelta
+    val moveUnit = MeasurementUnit.fromSymbol(unitSymbol)
+    val targetUnit = MeasurementUnit.fromSymbol(linked.packageUnit)
+    val deltaInTarget = if (moveUnit.isCompatibleWith(targetUnit)) {
+        (totalDelta * moveUnit.toBaseFactor) / targetUnit.toBaseFactor
+    } else {
+        totalDelta
+    }
+    return if (isOut) (linked.stockQuantity - deltaInTarget).coerceAtLeast(0.0)
+    else linked.stockQuantity + deltaInTarget
 }
 
 private fun parseStockDouble(raw: String): Double =

@@ -1430,6 +1430,173 @@ class FirestorePrecificaRepository(
         }
     }
 
+    data class StockBatchEntry(
+        val existingIngredient: CloudIngredient?,
+        val productName: String,
+        val category: String,
+        val brand: String,
+        val movementType: String,
+        val unitsCount: Double,
+        val unitQuantity: Double,
+        val unitSymbol: String,
+        val source: String,
+        val notes: String,
+        val newMinStockAlert: Double? = null
+    )
+
+    suspend fun applyStockMovementsBatch(
+        userId: String,
+        entries: List<StockBatchEntry>
+    ): Result<Int> {
+        if (entries.isEmpty()) return Result.success(0)
+        var docPath = "users/$userId/stock_movements"
+        return try {
+            val uid = requireSignedInBakeryOwner(userId)
+            val batch = db.batch()
+            val ingCol = userRoot(uid).collection("ingredients")
+            val movCol = userRoot(uid).collection("stock_movements")
+            val runningStockByIngId = mutableMapOf<String, Double>()
+            val pendingIngUpdates = mutableMapOf<String, MutableMap<String, Any>>()
+
+            for (entry in entries) {
+                val safeType = if (entry.movementType == CloudStockMovement.TYPE_OUT) {
+                    CloudStockMovement.TYPE_OUT
+                } else {
+                    CloudStockMovement.TYPE_IN
+                }
+                val safeSource = if (entry.source == CloudStockMovement.SOURCE_MANUAL) {
+                    CloudStockMovement.SOURCE_MANUAL
+                } else {
+                    CloudStockMovement.SOURCE_AI_PHOTO
+                }
+                val existing = entry.existingIngredient
+                val safeName = entry.productName.trim().take(120).ifBlank {
+                    existing?.name?.trim()?.take(120).orEmpty().ifBlank { "Insumo" }
+                }
+                val safeCategory = entry.category.trim().take(60).ifBlank {
+                    existing?.category?.trim()?.take(60).orEmpty().ifBlank { "Outros" }
+                }
+                val safeBrand = entry.brand.trim().take(80)
+                val safeNotes = entry.notes.trim().take(300)
+                val safeUnits = entry.unitsCount.coerceAtLeast(0.0001)
+                val safeUnitQty = entry.unitQuantity.coerceAtLeast(0.0001)
+                val safeTotal = (safeUnits * safeUnitQty).coerceAtLeast(0.0001)
+                val moveUnit = MeasurementUnit.fromSymbol(entry.unitSymbol)
+
+                val movRef = movCol.document()
+                docPath = movRef.path
+
+                val ingredientId: String
+                val finalIngredientName: String
+                if (existing != null && existing.id.isNotBlank()) {
+                    ingredientId = existing.id
+                    finalIngredientName = existing.name.trim().take(120).ifBlank { safeName }
+                    val targetUnit = MeasurementUnit.fromSymbol(existing.packageUnit)
+                    val deltaInTargetUnit = if (moveUnit.isCompatibleWith(targetUnit)) {
+                        (safeTotal * moveUnit.toBaseFactor) / targetUnit.toBaseFactor
+                    } else {
+                        safeTotal
+                    }
+                    val currentStock = runningStockByIngId[ingredientId]
+                        ?: existing.stockQuantity.coerceAtLeast(0.0)
+                    val updatedStock = if (safeType == CloudStockMovement.TYPE_IN) {
+                        currentStock + deltaInTargetUnit
+                    } else {
+                        (currentStock - deltaInTargetUnit).coerceAtLeast(0.0)
+                    }
+                    runningStockByIngId[ingredientId] = updatedStock
+
+                    val ingUpdates = pendingIngUpdates.getOrPut(ingredientId) {
+                        mutableMapOf("updatedAt" to FieldValue.serverTimestamp())
+                    }
+                    ingUpdates["stockQuantity"] = updatedStock
+                    if (safeBrand.isNotBlank()) {
+                        ingUpdates["brand"] = safeBrand
+                    }
+                    if (entry.newMinStockAlert != null) {
+                        ingUpdates["minStockAlert"] = entry.newMinStockAlert.coerceAtLeast(0.0)
+                    }
+                } else {
+                    val newIngRef = ingCol.document()
+                    ingredientId = newIngRef.id
+                    finalIngredientName = safeName
+                    val initialStock = if (safeType == CloudStockMovement.TYPE_IN) safeTotal else 0.0
+                    val ingPayload = mapOf(
+                        "userId" to uid,
+                        "name" to safeName,
+                        "category" to safeCategory,
+                        "brand" to safeBrand,
+                        "purchaseLocation" to "",
+                        "packageQuantity" to safeUnitQty,
+                        "packageUnit" to moveUnit.symbol,
+                        "packagePrice" to 0.0,
+                        "stockQuantity" to initialStock,
+                        "minStockAlert" to (entry.newMinStockAlert ?: 0.0).coerceAtLeast(0.0),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    batch.set(newIngRef, ingPayload)
+                }
+
+                val movPayload = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "ingredientId" to ingredientId,
+                    "ingredientName" to finalIngredientName,
+                    "movementType" to safeType,
+                    "unitsCount" to safeUnits,
+                    "unitQuantity" to safeUnitQty,
+                    "totalQuantity" to safeTotal,
+                    "unit" to moveUnit.symbol,
+                    "source" to safeSource,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (safeBrand.isNotBlank()) {
+                    movPayload["brand"] = safeBrand
+                }
+                if (safeNotes.isNotBlank()) {
+                    movPayload["notes"] = safeNotes
+                }
+                batch.set(movRef, movPayload)
+            }
+
+            pendingIngUpdates.forEach { (ingId, updates) ->
+                batch.update(ingCol.document(ingId), updates)
+            }
+            batch.commit().await()
+            Result.success(entries.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateIngredientMinStock(
+        userId: String,
+        ingredientId: String,
+        minStockAlert: Double
+    ): Result<Unit> {
+        val docPath = "users/$userId/ingredients/$ingredientId"
+        return try {
+            val uid = requireSignedInBakeryOwner(userId)
+            require(ingredientId.isNotBlank()) { "ID de insumo inválido." }
+            userRoot(uid).collection("ingredients").document(ingredientId).update(
+                mapOf(
+                    "minStockAlert" to minStockAlert.coerceAtLeast(0.0),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteStockMovement(userId: String, movementId: String): Result<Unit> {
         val docPath = "users/$userId/stock_movements/$movementId"
         return try {

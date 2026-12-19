@@ -653,6 +653,114 @@ object MediaAndPrintHelper {
         runCatching { context.startActivity(chooser) }
     }
 
+    data class StockShoppingPrintItem(
+        val name: String,
+        val brand: String,
+        val currentStockText: String,
+        val minStockText: String,
+        val suggestedBuyText: String,
+        val isUrgent: Boolean
+    )
+
+    fun shareToWhatsApp(context: Context, subject: String, text: String) {
+        val whatsappPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
+        for (pkg in whatsappPackages) {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+                setPackage(pkg)
+            }
+            val started = runCatching { context.startActivity(intent) }.isSuccess
+            if (started) return
+        }
+        sharePlainText(context, subject, text, "Enviar lista de compras")
+    }
+
+    fun printStockShoppingList(
+        context: Context,
+        businessName: String,
+        items: List<StockShoppingPrintItem>
+    ) {
+        val dateStr = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale("pt", "BR"))
+            .format(java.util.Date())
+        val rowsHtml = items.joinToString("\n") { item ->
+            val badgeBg = if (item.isUrgent) "#FDECEA" else "#FFF8E1"
+            val badgeColor = if (item.isUrgent) "#B3261E" else "#8D6E00"
+            val badgeLabel = if (item.isUrgent) "URGENTE" else "ATENÇÃO"
+            val brandHtml = if (item.brand.isNotBlank()) {
+                "<div class='brand'>${escapeHtml(item.brand)}</div>"
+            } else ""
+            """
+            <tr>
+              <td class="chk">☐</td>
+              <td>
+                <div class="name">${escapeHtml(item.name)}</div>
+                $brandHtml
+              </td>
+              <td><span class="badge" style="background:$badgeBg;color:$badgeColor;">$badgeLabel</span></td>
+              <td class="num">${escapeHtml(item.currentStockText)}</td>
+              <td class="num">${escapeHtml(item.minStockText)}</td>
+              <td class="num sug">${escapeHtml(item.suggestedBuyText)}</td>
+            </tr>
+            """.trimIndent()
+        }
+
+        val urgentCount = items.count { it.isUrgent }
+        val attentionCount = items.size - urgentCount
+        val html = """
+            <!DOCTYPE html>
+            <html lang="pt-BR">
+            <head>
+              <meta charset="UTF-8" />
+              <style>
+                body { font-family: sans-serif; color: #2b1e21; margin: 24px; }
+                .header { border-bottom: 3px solid #A41D45; padding-bottom: 12px; margin-bottom: 18px; }
+                .title { font-size: 22px; font-weight: bold; color: #A41D45; margin: 0; }
+                .sub { font-size: 13px; color: #665257; margin-top: 4px; }
+                .summary { display: flex; gap: 12px; margin-bottom: 16px; font-size: 13px; }
+                .pill { padding: 6px 12px; border-radius: 8px; font-weight: bold; }
+                table { width: 100%; border-collapse: collapse; font-size: 13px; }
+                th { text-align: left; background: #faf1f3; color: #6e122e; padding: 10px 8px; border-bottom: 2px solid #e4cdd3; }
+                td { padding: 10px 8px; border-bottom: 1px solid #eee2e5; vertical-align: middle; }
+                .chk { font-size: 18px; text-align: center; width: 32px; color: #A41D45; }
+                .name { font-weight: 600; }
+                .brand { font-size: 11px; color: #7a646a; margin-top: 2px; }
+                .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: bold; }
+                .num { text-align: right; white-space: nowrap; }
+                .sug { font-weight: bold; color: #A41D45; }
+              </style>
+            </head>
+            <body>
+              <div class="header">
+                <h1 class="title">Lista de Compras — ${escapeHtml(businessName.ifBlank { "PrecificaDoce" })}</h1>
+                <div class="sub">Gerada em $dateStr • ${items.size} item(ns) para reposição</div>
+              </div>
+              <div class="summary">
+                <div class="pill" style="background:#FDECEA;color:#B3261E;">Urgente: $urgentCount</div>
+                ${if (attentionCount > 0) "<div class='pill' style='background:#FFF8E1;color:#8D6E00;'>Atenção: $attentionCount</div>" else ""}
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th></th>
+                    <th>Produto</th>
+                    <th>Status</th>
+                    <th class="num">Saldo atual</th>
+                    <th class="num">Mínimo</th>
+                    <th class="num">Sugestão</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  $rowsHtml
+                </tbody>
+              </table>
+            </body>
+            </html>
+        """.trimIndent()
+
+        launchWebPrint(context, "Lista_Compras_Estoque", html)
+    }
+
     private fun escapeHtml(text: String): String {
         return text
             .replace("&", "&amp;")

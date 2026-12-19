@@ -393,6 +393,7 @@ fun PrecificaDoceApp(
                             IngredientsScreen(
                                 ingredients = uiState.ingredients,
                                 categories = uiState.settings.ingredientCategories,
+                                businessName = uiState.settings.businessName,
                                 stockMovements = uiState.stockMovements,
                                 receiptScanState = receiptScanState,
                                 stockScanState = stockScanState,
@@ -406,21 +407,15 @@ fun PrecificaDoceApp(
                                 onScanStockPhoto = { bitmap, movementType, note ->
                                     viewModel.scanStockPhoto(bitmap, movementType, note)
                                 },
-                                onConfirmStockMovement = { existingIng, name, cat, brand, movType, units, unitQty, unitSym, source, notes, minAlert, onDone ->
-                                    viewModel.confirmStockMovement(
-                                        existingIngredient = existingIng,
-                                        productName = name,
-                                        category = cat,
-                                        brand = brand,
+                                onConfirmStockBatch = { entries, movType, onDone ->
+                                    viewModel.confirmStockMovementsBatch(
+                                        entries = entries,
                                         movementType = movType,
-                                        unitsCount = units,
-                                        unitQuantity = unitQty,
-                                        unitSymbol = unitSym,
-                                        source = source,
-                                        notes = notes,
-                                        newMinStockAlert = minAlert,
                                         onCompleted = onDone
                                     )
+                                },
+                                onUpdateMinStock = { ingId, minAlert ->
+                                    viewModel.updateIngredientMinStock(ingId, minAlert)
                                 },
                                 onResetStockScan = { viewModel.resetStockScan() },
                                 onDeleteStockMovement = { viewModel.deleteStockMovement(it) },

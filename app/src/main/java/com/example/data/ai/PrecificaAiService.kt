@@ -66,6 +66,7 @@ data class ScannedReceiptIngredient(
 )
 
 data class ScannedStockItem(
+    val id: String = java.util.UUID.randomUUID().toString(),
     val matchedIngredientId: String? = null,
     val productName: String = "",
     val brand: String = "",
@@ -73,7 +74,9 @@ data class ScannedStockItem(
     val packageQuantity: Double = 1.0,
     val packageUnit: String = "un",
     val unitsCount: Double = 1.0,
-    val notes: String = ""
+    val minStockAlert: Double? = null,
+    val notes: String = "",
+    val selected: Boolean = true
 )
 
 data class ParsedRecipeIngredientDraft(
@@ -147,36 +150,43 @@ class PrecificaAiService {
     private val stockItemSchema by lazy {
         Schema.obj(
             properties = mapOf(
-                "matchedIngredientId" to Schema.string(
-                    description = "ID exato do insumo cadastrado no catálogo se o produto da foto corresponder com segurança, ou string vazia",
-                    nullable = true
-                ),
-                "productName" to Schema.string(
-                    description = "Nome claro e curto em português do produto/ingrediente visível na foto (ex: Leite Condensado, Creme de Leite, Chocolate em Pó 50%)"
-                ),
-                "brand" to Schema.string(
-                    description = "Marca visível na embalagem (ex: Moça, Italac, Nestlé, Sicao), ou string vazia se não visível",
-                    nullable = true
-                ),
-                "category" to Schema.string(
-                    description = "Categoria mais próxima dentre as fornecidas"
-                ),
-                "packageQuantity" to Schema.double(
-                    description = "Peso, volume ou quantidade líquida de CADA embalagem visível (ex: 395 para 395g, 1 para 1kg, 200 para 200ml, 12 para 12un)"
-                ),
-                "packageUnit" to Schema.enumeration(
-                    values = listOf("g", "kg", "ml", "L", "un"),
-                    description = "Unidade de medida de cada embalagem"
-                ),
-                "unitsCount" to Schema.double(
-                    description = "Quantas unidades/embalagens desse produto aparecem na foto (padrão 1)"
-                ),
-                "notes" to Schema.string(
-                    description = "Observação curta e útil (ex: embalagem fechada, peso estimado, ou detalhe relevante)",
-                    nullable = true
+                "items" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "matchedIngredientId" to Schema.string(
+                                description = "ID exato do insumo cadastrado no catálogo se o produto corresponder com segurança, ou string vazia",
+                                nullable = true
+                            ),
+                            "productName" to Schema.string(
+                                description = "Nome claro e curto em português do produto/ingrediente visível na foto (ex: Leite Condensado, Creme de Leite, Chocolate em Pó 50%)"
+                            ),
+                            "brand" to Schema.string(
+                                description = "Marca visível na embalagem (ex: Moça, Italac, Nestlé, Sicao), ou string vazia se não visível",
+                                nullable = true
+                            ),
+                            "category" to Schema.string(
+                                description = "Categoria mais próxima dentre as fornecidas"
+                            ),
+                            "packageQuantity" to Schema.double(
+                                description = "Peso, volume ou quantidade líquida de CADA embalagem visível (ex: 395 para 395g, 1 para 1kg, 200 para 200ml, 12 para 12un)"
+                            ),
+                            "packageUnit" to Schema.enumeration(
+                                values = listOf("g", "kg", "ml", "L", "un"),
+                                description = "Unidade de medida de cada embalagem"
+                            ),
+                            "unitsCount" to Schema.double(
+                                description = "Quantas unidades/embalagens desse MESMO produto aparecem na foto (padrão 1)"
+                            ),
+                            "notes" to Schema.string(
+                                description = "Observação curta e útil (ex: embalagem fechada, peso estimado), ou string vazia",
+                                nullable = true
+                            )
+                        ),
+                        optionalProperties = listOf("matchedIngredientId", "brand", "notes")
+                    ),
+                    description = "Lista de todos os produtos/ingredientes distintos identificados na foto"
                 )
-            ),
-            optionalProperties = listOf("matchedIngredientId", "brand", "notes")
+            )
         )
     }
 
@@ -282,13 +292,13 @@ class PrecificaAiService {
             text(
                 """
                 Você é um assistente de controle de estoque de confeitaria artesanal brasileira.
-                Analise a foto do produto, ingrediente ou embalagem tirada pela câmera e extraia os dados para dar entrada ou baixa no estoque:
-                - Identifique o nome real do produto em português (sem exagerar na descrição).
-                - Identifique a marca visível na embalagem.
+                Analise a foto e identifique TODOS os produtos, ingredientes ou embalagens distintos visíveis (pode haver 1 ou vários itens na mesma foto — compras na bancada, despensa, prateleira ou geladeira):
+                - Crie um item na lista `items` para cada produto diferente.
+                - Se houver várias embalagens iguais do mesmo produto, agrupe em um único item somando `unitsCount`.
+                - Identifique o nome real do produto em português (curto e claro) e a marca visível na embalagem.
                 - Leia o peso/volume líquido de UMA embalagem (ex: lata de leite condensado = 395 g; caixinha de creme de leite = 200 g; leite = 1 L; farinha = 1 kg; ovos = quantidade da cartela em un).
-                - Conte quantas embalagens/unidades aparecem na foto em unitsCount (mínimo 1).
-                - Se o produto corresponder claramente a um insumo do catálogo enviado no prompt, preencha matchedIngredientId com o ID exato. Caso contrário, deixe vazio.
-                - Se não conseguir ler o peso exato na foto, estime de forma realista para o padrão brasileiro e avise em notes.
+                - Se o produto corresponder claramente a um insumo do catálogo enviado no prompt, preencha `matchedIngredientId` com o ID exato. Caso contrário, deixe vazio.
+                - Se não conseguir ler o peso exato na foto, estime de forma realista para o padrão brasileiro e avise em `notes`.
                 """.trimIndent()
             )
         }
@@ -621,13 +631,13 @@ class PrecificaAiService {
         return parsed
     }
 
-    suspend fun identifyStockItemFromImage(
+    suspend fun identifyStockItemsFromImage(
         bitmap: Bitmap,
         movementType: String,
         extraNote: String,
         catalogIngredients: List<CloudIngredient>,
         ingredientCategories: List<String>
-    ): ScannedStockItem {
+    ): List<ScannedStockItem> {
         val allowedCategories = ingredientCategories.ifEmpty { listOf("Outros") }
         val catalogLines = if (catalogIngredients.isEmpty()) {
             "Catálogo atual vazio."
@@ -644,7 +654,7 @@ class PrecificaAiService {
             text(
                 buildString {
                     appendLine("Operação: $modeLabel de estoque.")
-                    appendLine("Identifique o produto, a marca, a quantidade por embalagem e quantas unidades aparecem na foto.")
+                    appendLine("Liste TODOS os produtos/ingredientes distintos visíveis na foto, com marca, tamanho de cada embalagem e quantidade de unidades.")
                     appendLine("Use preferencialmente estas categorias: ${allowedCategories.joinToString(", ")}.")
                     appendLine()
                     appendLine("Catálogo de insumos cadastrados:")
@@ -666,40 +676,52 @@ class PrecificaAiService {
         }
 
         if (jsonString.isBlank()) {
-            error("A IA retornou uma resposta vazia ao analisar o produto.")
+            error("A IA retornou uma resposta vazia ao analisar a foto.")
         }
 
-        val obj = JSONObject(jsonString)
-        val rawMatchId = obj.optString("matchedIngredientId").trim()
-            .takeIf { id -> id.isNotBlank() && catalogIngredients.any { it.id == id } }
-        val matchedIng = rawMatchId?.let { id -> catalogIngredients.firstOrNull { it.id == id } }
-        val rawName = obj.optString("productName").trim()
-        val resolvedName = rawName.ifBlank { matchedIng?.name.orEmpty() }.take(120)
-        val rawBrand = obj.optString("brand").trim().take(80)
-        val resolvedBrand = rawBrand.ifBlank { matchedIng?.brand.orEmpty() }.take(80)
-        val rawCat = obj.optString("category").trim()
-        val resolvedCat = allowedCategories.firstOrNull { it.equals(rawCat, ignoreCase = true) }
-            ?: matchedIng?.category
-            ?: rawCat.ifBlank { allowedCategories.last() }
-        val pkgQty = obj.optDouble("packageQuantity", matchedIng?.packageQuantity ?: 1.0)
-            .let { if (it <= 0.0 || it.isNaN() || it.isInfinite()) (matchedIng?.packageQuantity ?: 1.0) else it }
-        val pkgUnit = MeasurementUnit.fromSymbol(
-            obj.optString("packageUnit", matchedIng?.packageUnit ?: "un")
-        ).symbol
-        val unitsCount = obj.optDouble("unitsCount", 1.0)
-            .let { if (it <= 0.0 || it.isNaN() || it.isInfinite()) 1.0 else it }
-        val notes = obj.optString("notes").trim().take(240)
+        val root = JSONObject(jsonString)
+        val array = root.optJSONArray("items") ?: return emptyList()
+        val parsed = mutableListOf<ScannedStockItem>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val rawMatchId = obj.optString("matchedIngredientId").trim()
+                .takeIf { id -> id.isNotBlank() && catalogIngredients.any { it.id == id } }
+            val matchedIng = rawMatchId?.let { id -> catalogIngredients.firstOrNull { it.id == id } }
+            val rawName = obj.optString("productName").trim()
+            val resolvedName = rawName.ifBlank { matchedIng?.name.orEmpty() }.take(120)
+            if (resolvedName.isBlank()) continue
+            val rawBrand = obj.optString("brand").trim().take(80)
+            val resolvedBrand = rawBrand.ifBlank { matchedIng?.brand.orEmpty() }.take(80)
+            val rawCat = obj.optString("category").trim()
+            val resolvedCat = allowedCategories.firstOrNull { it.equals(rawCat, ignoreCase = true) }
+                ?: matchedIng?.category
+                ?: rawCat.ifBlank { allowedCategories.last() }
+            val pkgQty = obj.optDouble("packageQuantity", matchedIng?.packageQuantity ?: 1.0)
+                .let { if (it <= 0.0 || it.isNaN() || it.isInfinite()) (matchedIng?.packageQuantity ?: 1.0) else it }
+            val pkgUnit = MeasurementUnit.fromSymbol(
+                obj.optString("packageUnit", matchedIng?.packageUnit ?: "un")
+            ).symbol
+            val unitsCount = obj.optDouble("unitsCount", 1.0)
+                .let { if (it <= 0.0 || it.isNaN() || it.isInfinite()) 1.0 else it }
+            val notes = obj.optString("notes").trim().take(240)
 
-        return ScannedStockItem(
-            matchedIngredientId = rawMatchId,
-            productName = resolvedName,
-            brand = resolvedBrand,
-            category = resolvedCat,
-            packageQuantity = pkgQty,
-            packageUnit = pkgUnit,
-            unitsCount = unitsCount,
-            notes = notes
-        )
+            parsed.add(
+                ScannedStockItem(
+                    id = "stock_${System.currentTimeMillis()}_${i}_${resolvedName.hashCode()}",
+                    matchedIngredientId = rawMatchId,
+                    productName = resolvedName,
+                    brand = resolvedBrand,
+                    category = resolvedCat,
+                    packageQuantity = pkgQty,
+                    packageUnit = pkgUnit,
+                    unitsCount = unitsCount,
+                    minStockAlert = matchedIng?.minStockAlert?.takeIf { it > 0.0 },
+                    notes = notes,
+                    selected = true
+                )
+            )
+        }
+        return parsed
     }
 
     suspend fun parseRecipeDraft(

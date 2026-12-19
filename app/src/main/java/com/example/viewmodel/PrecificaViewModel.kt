@@ -103,7 +103,7 @@ sealed interface ReceiptScanUiState {
 sealed interface StockScanUiState {
     data object Idle : StockScanUiState
     data object Loading : StockScanUiState
-    data class Ready(val item: ScannedStockItem) : StockScanUiState
+    data class Ready(val items: List<ScannedStockItem>) : StockScanUiState
     data object Saving : StockScanUiState
     data class Error(val message: String) : StockScanUiState
 }
@@ -1161,19 +1161,19 @@ class PrecificaViewModel(
             _stockScanState.value = StockScanUiState.Loading
             try {
                 val state = uiState.value
-                val item = aiService.identifyStockItemFromImage(
+                val items = aiService.identifyStockItemsFromImage(
                     bitmap = bitmap,
                     movementType = movementType,
                     extraNote = extraNote,
                     catalogIngredients = state.ingredients,
                     ingredientCategories = state.settings.ingredientCategories
                 )
-                if (item.productName.isBlank()) {
+                if (items.isEmpty()) {
                     _stockScanState.value = StockScanUiState.Error(
-                        "Não foi possível identificar o produto nesta foto. Tente aproximar o rótulo."
+                        "Não foi possível identificar nenhum produto nesta foto. Tente aproximar os rótulos."
                     )
                 } else {
-                    _stockScanState.value = StockScanUiState.Ready(item)
+                    _stockScanState.value = StockScanUiState.Ready(items)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(AI_TAG, "Stock photo scan timed out", e)
@@ -1191,39 +1191,21 @@ class PrecificaViewModel(
         }
     }
 
-    fun confirmStockMovement(
-        existingIngredient: CloudIngredient?,
-        productName: String,
-        category: String,
-        brand: String,
+    fun confirmStockMovementsBatch(
+        entries: List<FirestorePrecificaRepository.StockBatchEntry>,
         movementType: String,
-        unitsCount: Double,
-        unitQuantity: Double,
-        unitSymbol: String,
-        source: String,
-        notes: String,
-        newMinStockAlert: Double? = null,
         onCompleted: () -> Unit = {}
     ) {
+        if (entries.isEmpty()) return
         val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
             _stockScanState.value = StockScanUiState.Saving
-            cloudRepository.applyStockMovement(
+            cloudRepository.applyStockMovementsBatch(
                 userId = ownerId,
-                existingIngredient = existingIngredient,
-                productName = productName,
-                category = category,
-                brand = brand,
-                movementType = movementType,
-                unitsCount = unitsCount,
-                unitQuantity = unitQuantity,
-                unitSymbol = unitSymbol,
-                source = source,
-                notes = notes,
-                newMinStockAlert = newMinStockAlert
-            ).onSuccess {
-                val actionLabel = if (movementType == CloudStockMovement.TYPE_OUT) "Baixa" else "Entrada"
-                _feedbackMessage.value = "$actionLabel de estoque registrada!"
+                entries = entries
+            ).onSuccess { count ->
+                val actionLabel = if (movementType == CloudStockMovement.TYPE_OUT) "baixa(s)" else "entrada(s)"
+                _feedbackMessage.value = "$count $actionLabel registrada(s) no estoque!"
                 _stockScanState.value = StockScanUiState.Idle
                 onCompleted()
             }.onFailure { err ->
@@ -1231,6 +1213,23 @@ class PrecificaViewModel(
                     err.localizedMessage ?: "Erro ao atualizar o estoque."
                 )
             }
+        }
+    }
+
+    fun updateIngredientMinStock(ingredientId: String, minStockAlert: Double) {
+        val ownerId = targetBakeryOwnerId()
+        viewModelScope.launch {
+            cloudRepository.updateIngredientMinStock(ownerId, ingredientId, minStockAlert)
+                .onSuccess {
+                    _feedbackMessage.value = if (minStockAlert > 0.0) {
+                        "Estoque mínimo atualizado!"
+                    } else {
+                        "Alerta de estoque mínimo removido."
+                    }
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = "Erro ao salvar estoque mínimo: ${err.localizedMessage ?: "tente novamente"}"
+                }
         }
     }
 
