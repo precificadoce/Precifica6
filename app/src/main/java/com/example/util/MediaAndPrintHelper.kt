@@ -656,11 +656,18 @@ object MediaAndPrintHelper {
     data class StockShoppingPrintItem(
         val name: String,
         val brand: String,
+        val category: String = "Outros",
         val currentStockText: String,
         val minStockText: String,
         val suggestedBuyText: String,
-        val isUrgent: Boolean
+        val isUrgent: Boolean,
+        val estimatedTotal: Double = 0.0
     )
+
+    private fun cleanOptionalBrand(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.equals("null", ignoreCase = true) || trimmed == "—") "" else trimmed
+    }
 
     fun shareToWhatsApp(context: Context, subject: String, text: String) {
         val whatsappPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
@@ -683,30 +690,52 @@ object MediaAndPrintHelper {
     ) {
         val dateStr = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale("pt", "BR"))
             .format(java.util.Date())
-        val rowsHtml = items.joinToString("\n") { item ->
-            val badgeBg = if (item.isUrgent) "#FDECEA" else "#FFF8E1"
-            val badgeColor = if (item.isUrgent) "#B3261E" else "#8D6E00"
-            val badgeLabel = if (item.isUrgent) "URGENTE" else "ATENÇÃO"
-            val brandHtml = if (item.brand.isNotBlank()) {
-                "<div class='brand'>${escapeHtml(item.brand)}</div>"
-            } else ""
-            """
-            <tr>
-              <td class="chk">☐</td>
-              <td>
-                <div class="name">${escapeHtml(item.name)}</div>
-                $brandHtml
-              </td>
-              <td><span class="badge" style="background:$badgeBg;color:$badgeColor;">$badgeLabel</span></td>
-              <td class="num">${escapeHtml(item.currentStockText)}</td>
-              <td class="num">${escapeHtml(item.minStockText)}</td>
-              <td class="num sug">${escapeHtml(item.suggestedBuyText)}</td>
-            </tr>
-            """.trimIndent()
+        val grouped = items
+            .groupBy { it.category.trim().ifBlank { "Outros" } }
+            .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+
+        val rowsHtml = buildString {
+            grouped.forEach { (categoryName, catItems) ->
+                appendLine(
+                    """
+                    <tr class="cat-row">
+                      <td colspan="6">${escapeHtml(categoryName)} (${catItems.size})</td>
+                    </tr>
+                    """.trimIndent()
+                )
+                catItems.sortedBy { it.name.lowercase() }.forEach { item ->
+                    val badgeBg = if (item.isUrgent) "#FDECEA" else "#FFF8E1"
+                    val badgeColor = if (item.isUrgent) "#B3261E" else "#8D6E00"
+                    val badgeLabel = if (item.isUrgent) "URGENTE" else "ATENÇÃO"
+                    val brandClean = cleanOptionalBrand(item.brand)
+                    val brandHtml = if (brandClean.isNotBlank()) {
+                        "<div class='brand'>${escapeHtml(brandClean)}</div>"
+                    } else ""
+                    appendLine(
+                        """
+                        <tr>
+                          <td class="chk">☐</td>
+                          <td>
+                            <div class="name">${escapeHtml(item.name)}</div>
+                            $brandHtml
+                          </td>
+                          <td><span class="badge" style="background:$badgeBg;color:$badgeColor;">$badgeLabel</span></td>
+                          <td class="num">${escapeHtml(item.currentStockText)}</td>
+                          <td class="num">${escapeHtml(item.minStockText)}</td>
+                          <td class="num sug">${escapeHtml(item.suggestedBuyText)}</td>
+                        </tr>
+                        """.trimIndent()
+                    )
+                }
+            }
         }
 
         val urgentCount = items.count { it.isUrgent }
         val attentionCount = items.size - urgentCount
+        val totalEstimated = items.sumOf { it.estimatedTotal.coerceAtLeast(0.0) }
+        val estimatedPill = if (totalEstimated > 0.0) {
+            "<div class='pill' style='background:#F3E8EC;color:#6E122E;'>Estimado: ${escapeHtml(PricingCalculator.formatBrl(totalEstimated))}</div>"
+        } else ""
         val html = """
             <!DOCTYPE html>
             <html lang="pt-BR">
@@ -717,11 +746,12 @@ object MediaAndPrintHelper {
                 .header { border-bottom: 3px solid #A41D45; padding-bottom: 12px; margin-bottom: 18px; }
                 .title { font-size: 22px; font-weight: bold; color: #A41D45; margin: 0; }
                 .sub { font-size: 13px; color: #665257; margin-top: 4px; }
-                .summary { display: flex; gap: 12px; margin-bottom: 16px; font-size: 13px; }
+                .summary { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; font-size: 13px; }
                 .pill { padding: 6px 12px; border-radius: 8px; font-weight: bold; }
                 table { width: 100%; border-collapse: collapse; font-size: 13px; }
                 th { text-align: left; background: #faf1f3; color: #6e122e; padding: 10px 8px; border-bottom: 2px solid #e4cdd3; }
-                td { padding: 10px 8px; border-bottom: 1px solid #eee2e5; vertical-align: middle; }
+                td { padding: 9px 8px; border-bottom: 1px solid #eee2e5; vertical-align: middle; }
+                .cat-row td { background: #f6eff1; color: #6e122e; font-weight: bold; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; padding: 7px 8px; }
                 .chk { font-size: 18px; text-align: center; width: 32px; color: #A41D45; }
                 .name { font-weight: 600; }
                 .brand { font-size: 11px; color: #7a646a; margin-top: 2px; }
@@ -738,6 +768,7 @@ object MediaAndPrintHelper {
               <div class="summary">
                 <div class="pill" style="background:#FDECEA;color:#B3261E;">Urgente: $urgentCount</div>
                 ${if (attentionCount > 0) "<div class='pill' style='background:#FFF8E1;color:#8D6E00;'>Atenção: $attentionCount</div>" else ""}
+                $estimatedPill
               </div>
               <table>
                 <thead>
@@ -747,7 +778,7 @@ object MediaAndPrintHelper {
                     <th>Status</th>
                     <th class="num">Saldo atual</th>
                     <th class="num">Mínimo</th>
-                    <th class="num">Sugestão</th>
+                    <th class="num">Comprar</th>
                   </tr>
                 </thead>
                 <tbody>
