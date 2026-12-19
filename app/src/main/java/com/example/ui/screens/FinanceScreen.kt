@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,19 +36,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,6 +82,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -76,12 +92,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.example.data.ai.ScannedReceiptIngredient
 import com.example.data.remote.CloudFinancialEntry
 import com.example.data.remote.CloudIngredient
+import com.example.data.remote.CloudStockMovement
 import com.example.domain.MeasurementUnit
 import com.example.domain.PricingCalculator
+import com.example.ui.components.CompactDropdownField
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MoneyText
+import com.example.ui.components.VoiceCaptureButton
+import com.example.util.MediaAndPrintHelper
+import com.example.viewmodel.ReceiptScanUiState
+import java.io.File
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -89,6 +113,11 @@ import kotlin.math.abs
 
 private enum class FinanceViewMode { LIST, TABLE }
 private enum class FinanceTypeFilter { ALL, INCOME, EXPENSE }
+private enum class ExpenseCaptureMode(val label: String) {
+    MANUAL("Manual"),
+    PHOTO("Foto"),
+    VOICE("Voz")
+}
 
 private data class CategoryAggregate(
     val category: String,
@@ -112,7 +141,9 @@ private data class PendingFinancialSave(
     val packageUnit: String?,
     val brand: String,
     val purchaseLocation: String,
-    val notes: String
+    val notes: String,
+    val addToStock: Boolean = false,
+    val stockSource: String = CloudStockMovement.SOURCE_MANUAL
 )
 
 @Composable
@@ -120,6 +151,9 @@ fun FinanceScreen(
     entries: List<CloudFinancialEntry>,
     ingredients: List<CloudIngredient> = emptyList(),
     ingredientCategories: List<String> = emptyList(),
+    receiptScanState: ReceiptScanUiState = ReceiptScanUiState.Idle,
+    onScanReceipt: (Bitmap?, String) -> Unit = { _, _ -> },
+    onResetReceiptScan: () -> Unit = {},
     openCreateTrigger: Int,
     onSaveIngredient: (
         name: String,
@@ -148,6 +182,8 @@ fun FinanceScreen(
         purchaseLocation: String,
         notes: String,
         ingredientToUpdate: CloudIngredient?,
+        addToStock: Boolean,
+        stockSource: String,
         onSaved: () -> Unit
     ) -> Unit,
     onDeleteEntry: (String) -> Unit,
@@ -359,8 +395,14 @@ fun FinanceScreen(
             ingredientCategories = ingredientCategories,
             initialType = editingEntry?.type ?: defaultDialogType,
             initialMonthKey = editingEntry?.monthKey?.takeIf { it.isNotBlank() } ?: selectedMonthKey,
+            receiptScanState = receiptScanState,
+            onScanReceipt = onScanReceipt,
+            onResetReceiptScan = onResetReceiptScan,
             onSaveIngredient = onSaveIngredient,
-            onDismiss = { showDialog = false },
+            onDismiss = {
+                onResetReceiptScan()
+                showDialog = false
+            },
             onSave = { pendingSave, ingredientToUpdate ->
                 onSaveEntry(
                     pendingSave.id,
@@ -378,8 +420,11 @@ fun FinanceScreen(
                     pendingSave.brand,
                     pendingSave.purchaseLocation,
                     pendingSave.notes,
-                    ingredientToUpdate
+                    ingredientToUpdate,
+                    pendingSave.addToStock,
+                    pendingSave.stockSource
                 ) {
+                    onResetReceiptScan()
                     selectedMonthKey = pendingSave.monthKey
                     showDialog = false
                 }
@@ -1179,6 +1224,9 @@ private fun FinancialEntryDialog(
     ingredientCategories: List<String>,
     initialType: String,
     initialMonthKey: String,
+    receiptScanState: ReceiptScanUiState,
+    onScanReceipt: (Bitmap?, String) -> Unit,
+    onResetReceiptScan: () -> Unit,
     onSaveIngredient: (
         name: String,
         category: String,
@@ -1192,6 +1240,7 @@ private fun FinancialEntryDialog(
     onDismiss: () -> Unit,
     onSave: (PendingFinancialSave, CloudIngredient?) -> Unit
 ) {
+    val context = LocalContext.current
     val isEditing = existing != null
     var entryType by remember { mutableStateOf(existing?.type ?: initialType) }
     var granularity by remember {
@@ -1280,6 +1329,21 @@ private fun FinancialEntryDialog(
         mutableStateOf(existing?.amount?.let { formatEditableAmount(it) }.orEmpty())
     }
     var notes by remember { mutableStateOf(existing?.notes.orEmpty()) }
+    var captureMode by remember { mutableStateOf(ExpenseCaptureMode.MANUAL) }
+    var addToStock by remember {
+        mutableStateOf(
+            !isEditing &&
+                (existing?.type ?: initialType) == CloudFinancialEntry.TYPE_EXPENSE &&
+                ((existing?.category ?: CloudFinancialEntry.EXPENSE_CATEGORIES.first()) in listOf("Insumos", "Embalagens"))
+        )
+    }
+    var stockSource by remember { mutableStateOf(CloudStockMovement.SOURCE_MANUAL) }
+    var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var aiNoteText by remember { mutableStateOf("") }
+    var capturePermissionMsg by remember { mutableStateOf<String?>(null) }
+    var aiScannedChoices by remember { mutableStateOf<List<ScannedReceiptIngredient>>(emptyList()) }
+
     var showDatePicker by remember { mutableStateOf(false) }
     var showIngredientPicker by remember { mutableStateOf(false) }
     var showCreateIngredientDialog by remember { mutableStateOf(false) }
@@ -1290,6 +1354,8 @@ private fun FinancialEntryDialog(
     } else {
         CloudFinancialEntry.EXPENSE_CATEGORIES
     }
+    val isStockCategory = category == "Insumos" || category == "Embalagens"
+    val isAiLoading = receiptScanState is ReceiptScanUiState.Loading
 
     val parsedAmount = amountText.replace(',', '.').toDoubleOrNull() ?: 0.0
     val parsedQty = qtyText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
@@ -1341,21 +1407,118 @@ private fun FinancialEntryDialog(
         }
     }
 
+    fun applyScannedItemToForm(item: ScannedReceiptIngredient) {
+        title = item.name
+        qtyText = PricingCalculator.formatQuantity(item.packageQuantity)
+        selectedUnit = MeasurementUnit.fromSymbol(item.packageUnit)
+        brand = item.brand
+        purchaseLocation = item.purchaseLocation
+        purchasedQtyText = "1"
+        if (item.packagePrice > 0.0) {
+            unitPriceText = formatEditableAmount(item.packagePrice)
+            amountText = formatEditableAmount(item.packagePrice)
+        }
+        val matched = ingredients.firstOrNull {
+            it.name.trim().equals(item.name.trim(), ignoreCase = true)
+        }
+        linkedIngredientId = matched?.id
+        category = if (item.category.contains("embal", ignoreCase = true)) "Embalagens" else "Insumos"
+        stockSource = if (captureMode == ExpenseCaptureMode.PHOTO) {
+            CloudStockMovement.SOURCE_AI_PHOTO
+        } else {
+            CloudStockMovement.SOURCE_MANUAL
+        }
+        if (!isEditing) addToStock = true
+        captureMode = ExpenseCaptureMode.MANUAL
+    }
+
+    LaunchedEffect(receiptScanState) {
+        if (receiptScanState is ReceiptScanUiState.Ready) {
+            val items = receiptScanState.items
+            if (items.size == 1) {
+                applyScannedItemToForm(items.first())
+                aiScannedChoices = emptyList()
+                onResetReceiptScan()
+            } else if (items.size > 1) {
+                aiScannedChoices = items
+            }
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            capturedBitmap = MediaAndPrintHelper.decodeBitmapFromUriForAi(context, uri)
+            capturePermissionMsg = null
+            aiScannedChoices = emptyList()
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingCameraFile
+        pendingCameraFile = null
+        if (success && file != null) {
+            capturedBitmap = MediaAndPrintHelper.decodeBitmapFromFileForAi(file)
+            capturePermissionMsg = null
+            aiScannedChoices = emptyList()
+        } else {
+            file?.delete()
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val (uri, file) = MediaAndPrintHelper.createTempCameraUri(context)
+            pendingCameraFile = file
+            cameraLauncher.launch(uri)
+        } else {
+            capturePermissionMsg = "Permissão de câmera negada. Use a galeria."
+        }
+    }
+
+    fun launchCamera() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val (uri, file) = MediaAndPrintHelper.createTempCameraUri(context)
+            pendingCameraFile = file
+            cameraLauncher.launch(uri)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
-                if (isEditing) "Editar Lançamento"
-                else if (entryType == CloudFinancialEntry.TYPE_INCOME) "Nova Receita"
-                else "Nova Despesa"
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isEditing) "Editar Lançamento"
+                    else if (entryType == CloudFinancialEntry.TYPE_INCOME) "Nova Receita"
+                    else "Nova Despesa",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
@@ -1367,17 +1530,19 @@ private fun FinancialEntryDialog(
                                 if (category !in CloudFinancialEntry.EXPENSE_CATEGORIES) {
                                     category = CloudFinancialEntry.EXPENSE_CATEGORIES.first()
                                 }
+                                addToStock = category == "Insumos" || category == "Embalagens"
                             }
                         },
                         shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                         modifier = Modifier.testTag("finance_type_expense")
                     ) {
-                        Text("Despesa")
+                        Text("Despesa", maxLines = 1)
                     }
                     SegmentedButton(
                         selected = entryType == CloudFinancialEntry.TYPE_INCOME,
                         onClick = {
                             entryType = CloudFinancialEntry.TYPE_INCOME
+                            captureMode = ExpenseCaptureMode.MANUAL
                             if (!isEditing) {
                                 granularity = CloudFinancialEntry.GRANULARITY_MONTHLY
                                 if (category !in CloudFinancialEntry.INCOME_CATEGORIES) {
@@ -1388,7 +1553,217 @@ private fun FinancialEntryDialog(
                         shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                         modifier = Modifier.testTag("finance_type_income")
                     ) {
-                        Text("Receita")
+                        Text("Receita", maxLines = 1)
+                    }
+                }
+
+                // Unified compact capture bar for Expenses (Manual | Foto | Voz)
+                if (entryType == CloudFinancialEntry.TYPE_EXPENSE) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        ExpenseCaptureMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = captureMode == mode,
+                                onClick = {
+                                    captureMode = mode
+                                    capturePermissionMsg = null
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = ExpenseCaptureMode.entries.size),
+                                icon = {
+                                    val icon = when (mode) {
+                                        ExpenseCaptureMode.MANUAL -> Icons.Default.Edit
+                                        ExpenseCaptureMode.PHOTO -> Icons.Default.CameraAlt
+                                        ExpenseCaptureMode.VOICE -> Icons.Default.Mic
+                                    }
+                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.testTag("finance_capture_${mode.name.lowercase()}")
+                            ) {
+                                Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
+                    if (captureMode != ExpenseCaptureMode.MANUAL) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (captureMode == ExpenseCaptureMode.PHOTO) {
+                                    val bmp = capturedBitmap
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = "Foto da nota ou produto",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(130.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { launchCamera() },
+                                            enabled = !isAiLoading,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("finance_camera_btn")
+                                        ) {
+                                            Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Câmera", maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                galleryLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            enabled = !isAiLoading,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("finance_gallery_btn")
+                                        ) {
+                                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Galeria", maxLines = 1)
+                                        }
+                                    }
+                                } else {
+                                    VoiceCaptureButton(
+                                        idleLabel = "Falar a compra (ex: 3 leites condensados R$ 18)",
+                                        enabled = !isAiLoading,
+                                        testTag = "finance_voice_btn",
+                                        onResultText = { spoken ->
+                                            aiNoteText = if (aiNoteText.isBlank()) spoken else "${aiNoteText.trim()}. $spoken"
+                                        },
+                                        onError = { capturePermissionMsg = it }
+                                    )
+                                }
+
+                                OutlinedTextField(
+                                    value = aiNoteText,
+                                    onValueChange = { aiNoteText = it },
+                                    label = {
+                                        Text(
+                                            if (captureMode == ExpenseCaptureMode.PHOTO) "Observação ou loja (opcional)"
+                                            else "Texto falado / digitado"
+                                        )
+                                    },
+                                    maxLines = 2,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("finance_ai_note_input")
+                                )
+
+                                if (capturePermissionMsg != null) {
+                                    Text(
+                                        text = capturePermissionMsg!!,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                if (receiptScanState is ReceiptScanUiState.Error) {
+                                    Text(
+                                        text = receiptScanState.message,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+
+                                val canAnalyze = (captureMode == ExpenseCaptureMode.PHOTO && capturedBitmap != null) || aiNoteText.isNotBlank()
+                                if (canAnalyze) {
+                                    Button(
+                                        onClick = {
+                                            aiScannedChoices = emptyList()
+                                            onScanReceipt(
+                                                if (captureMode == ExpenseCaptureMode.PHOTO) capturedBitmap else null,
+                                                aiNoteText
+                                            )
+                                        },
+                                        enabled = !isAiLoading,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("finance_ai_analyze_btn")
+                                    ) {
+                                        if (isAiLoading) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Lendo com IA...")
+                                        } else {
+                                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Preencher com IA")
+                                        }
+                                    }
+                                }
+
+                                if (aiScannedChoices.size > 1) {
+                                    HorizontalDivider()
+                                    Text(
+                                        text = "Toque em um item para preencher o lançamento:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        aiScannedChoices.forEach { item ->
+                                            Surface(
+                                                shape = MaterialTheme.shapes.small,
+                                                tonalElevation = 1.dp,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { applyScannedItemToForm(item) }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = item.name,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${PricingCalculator.formatQuantity(item.packageQuantity)} ${item.packageUnit}" +
+                                                                if (item.brand.isNotBlank()) " • ${item.brand}" else "",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = PricingCalculator.formatBrl(item.packagePrice),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1603,7 +1978,12 @@ private fun FinancialEntryDialog(
                 }
 
                 if (entryType == CloudFinancialEntry.TYPE_EXPENSE) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Single compact row: Qtd. | Emb. | Un. (dropdown)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         OutlinedTextField(
                             value = purchasedQtyText,
                             onValueChange = { newVal ->
@@ -1614,58 +1994,36 @@ private fun FinancialEntryDialog(
                                     amountText = formatEditableAmount(u * q)
                                 }
                             },
-                            label = { Text("Qtd. comprada") },
-                            placeholder = { Text("Ex: 5") },
+                            label = { Text("Qtd.", maxLines = 1) },
+                            placeholder = { Text("5") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(0.8f)
                                 .testTag("finance_purchased_qty_input")
                         )
                         OutlinedTextField(
                             value = qtyText,
                             onValueChange = { qtyText = it },
-                            label = { Text("Tam. embalagem") },
-                            placeholder = { Text("Ex: 395") },
+                            label = { Text("Emb.", maxLines = 1) },
+                            placeholder = { Text("395") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("finance_qty_input")
                         )
+                        CompactDropdownField(
+                            label = "Un.",
+                            selectedValue = selectedUnit.symbol,
+                            options = MeasurementUnit.entries.map { it.symbol },
+                            onOptionSelected = { sym -> selectedUnit = MeasurementUnit.fromSymbol(sym) },
+                            testTag = "finance_unit_dropdown",
+                            modifier = Modifier.weight(0.95f)
+                        )
                     }
 
-                    if (parsedPurchasedQty != null && parsedQty != null) {
-                        val totalBoughtQty = parsedPurchasedQty * parsedQty
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Total comprado: ${PricingCalculator.formatQuantity(parsedPurchasedQty)} × ${PricingCalculator.formatQuantity(parsedQty)} ${selectedUnit.symbol} = ${PricingCalculator.formatQuantity(totalBoughtQty)} ${selectedUnit.symbol}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "Unidade da embalagem",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(MeasurementUnit.entries) { unit ->
-                            FilterChip(
-                                selected = selectedUnit == unit,
-                                onClick = { selectedUnit = unit },
-                                label = { Text(unit.symbol) }
-                            )
-                        }
-                    }
-
+                    // Single compact row: Preço un. | Total R$ (short labels never wrap)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = unitPriceText,
@@ -1677,8 +2035,8 @@ private fun FinancialEntryDialog(
                                     amountText = formatEditableAmount(u * q)
                                 }
                             },
-                            label = { Text("Preço un. (R$)") },
-                            placeholder = { Text("Ex: 5.99") },
+                            label = { Text("Preço un.", maxLines = 1) },
+                            placeholder = { Text("5.99") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier
@@ -1695,13 +2053,22 @@ private fun FinancialEntryDialog(
                                     unitPriceText = formatEditableAmount(total / q)
                                 }
                             },
-                            label = { Text("Total pago (R$)") },
-                            placeholder = { Text("Ex: 29.95") },
+                            label = { Text("Total R$", maxLines = 1) },
+                            placeholder = { Text("29.95") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("finance_amount_input")
+                        )
+                    }
+
+                    if (parsedPurchasedQty != null && parsedQty != null) {
+                        val totalBoughtQty = parsedPurchasedQty * parsedQty
+                        Text(
+                            text = "Total: ${PricingCalculator.formatQuantity(parsedPurchasedQty)} × ${PricingCalculator.formatQuantity(parsedQty)} ${selectedUnit.symbol} = ${PricingCalculator.formatQuantity(totalBoughtQty)} ${selectedUnit.symbol}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -1714,7 +2081,7 @@ private fun FinancialEntryDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Preço anterior (por emb.): ${PricingCalculator.formatBrl(linkedIngredient.packagePrice)} ($diffText) • Ao salvar perguntaremos se deseja atualizar nas receitas.",
+                                text = "Preço anterior: ${PricingCalculator.formatBrl(linkedIngredient.packagePrice)} ($diffText) • Perguntaremos ao salvar se atualiza nas receitas.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.padding(8.dp)
@@ -1722,33 +2089,35 @@ private fun FinancialEntryDialog(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = brand,
-                        onValueChange = { brand = it },
-                        label = { Text("Marca do produto (opcional)") },
-                        placeholder = { Text("Ex: Moça, Nestlé, Italac") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("finance_brand_input")
-                    )
-
-                    OutlinedTextField(
-                        value = purchaseLocation,
-                        onValueChange = { purchaseLocation = it },
-                        label = { Text("Onde foi comprado (opcional)") },
-                        placeholder = { Text("Ex: Atacadão, Assaí, Loja de Festas") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("finance_location_input")
-                    )
+                    // Side-by-side Marca & Local
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = brand,
+                            onValueChange = { brand = it },
+                            label = { Text("Marca", maxLines = 1) },
+                            placeholder = { Text("Opcional") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("finance_brand_input")
+                        )
+                        OutlinedTextField(
+                            value = purchaseLocation,
+                            onValueChange = { purchaseLocation = it },
+                            label = { Text("Local", maxLines = 1) },
+                            placeholder = { Text("Opcional") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("finance_location_input")
+                        )
+                    }
                 } else {
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it },
-                        label = { Text("Valor (R$)") },
-                        placeholder = { Text("Ex: 1500.00") },
+                        label = { Text("Valor (R$)", maxLines = 1) },
+                        placeholder = { Text("1500.00") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier
@@ -1757,22 +2126,69 @@ private fun FinancialEntryDialog(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Categoria",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                // Compact Category Dropdown (replaces 3-row chip wall)
+                CompactDropdownField(
+                    label = "Categoria",
+                    selectedValue = category,
+                    options = availableCategories,
+                    onOptionSelected = { newCat ->
+                        category = newCat
+                        if (!isEditing && entryType == CloudFinancialEntry.TYPE_EXPENSE) {
+                            addToStock = newCat == "Insumos" || newCat == "Embalagens"
+                        }
+                    },
+                    testTag = "finance_category_dropdown",
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Stock integration toggle for Expenses
+                if (entryType == CloudFinancialEntry.TYPE_EXPENSE && (isStockCategory || linkedIngredient != null)) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = if (addToStock) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { addToStock = !addToStock }
                     ) {
-                        availableCategories.forEach { cat ->
-                            FilterChip(
-                                selected = category == cat,
-                                onClick = { category = cat },
-                                label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = addToStock,
+                                onCheckedChange = { addToStock = it },
+                                modifier = Modifier.testTag("finance_add_to_stock_checkbox")
                             )
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Somar no Estoque",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (addToStock) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                                Text(
+                                    text = if (isEditing) {
+                                        "Desmarcado ao editar para não duplicar o saldo."
+                                    } else if (linkedIngredient != null) {
+                                        "Soma direto em \"${linkedIngredient.name}\" e no histórico."
+                                    } else {
+                                        "Cria no catálogo com este preço e já dá entrada no estoque."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2
+                                )
+                            }
                         }
                     }
                 }
@@ -1780,8 +2196,8 @@ private fun FinancialEntryDialog(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Observações (opcional)") },
-                    maxLines = 3,
+                    label = { Text("Observações (opcional)", maxLines = 1) },
+                    maxLines = 2,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("finance_notes_input")
@@ -1823,7 +2239,9 @@ private fun FinancialEntryDialog(
                         packageUnit = if (entryType == CloudFinancialEntry.TYPE_EXPENSE && parsedQty != null) selectedUnit.symbol else null,
                         brand = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) brand.trim() else "",
                         purchaseLocation = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) purchaseLocation.trim() else "",
-                        notes = notes.trim()
+                        notes = notes.trim(),
+                        addToStock = entryType == CloudFinancialEntry.TYPE_EXPENSE && addToStock && (isStockCategory || linkedIngredient != null),
+                        stockSource = stockSource
                     )
 
                     if (

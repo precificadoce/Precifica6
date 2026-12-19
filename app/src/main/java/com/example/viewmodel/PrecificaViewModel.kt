@@ -53,6 +53,9 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 data class PricedRecipe(
@@ -775,10 +778,58 @@ class PrecificaViewModel(
         purchaseLocation: String = "",
         notes: String = "",
         ingredientToUpdate: CloudIngredient? = null,
+        addToStock: Boolean = false,
+        stockSource: String = CloudStockMovement.SOURCE_MANUAL,
         onSaved: () -> Unit = {}
     ) {
         val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
+            val isStockEligibleCategory = category == "Insumos" || category == "Embalagens"
+            val shouldSyncStock = addToStock &&
+                type == CloudFinancialEntry.TYPE_EXPENSE &&
+                (isStockEligibleCategory || ingredientToUpdate != null || !ingredientId.isNullOrBlank())
+
+            var resolvedIngredient: CloudIngredient? = ingredientToUpdate?.takeIf { it.id.isNotBlank() }
+                ?: ingredientId?.takeIf { it.isNotBlank() }?.let { linkedId ->
+                    uiState.value.ingredients.firstOrNull { it.id == linkedId }
+                }
+            var createdNewCatalogIng = false
+            var syncedCatalog = false
+
+            if (ingredientToUpdate != null && ingredientToUpdate.id.isNotBlank()) {
+                val ingRes = cloudRepository.saveIngredient(
+                    userId = ownerId,
+                    ingredient = ingredientToUpdate.copy(userId = ownerId)
+                )
+                syncedCatalog = ingRes.isSuccess
+                if (ingRes.isSuccess) {
+                    resolvedIngredient = ingredientToUpdate.copy(userId = ownerId)
+                }
+            } else if (shouldSyncStock && resolvedIngredient == null && title.isNotBlank()) {
+                val boughtUnits = (purchasedQuantity ?: 1.0).coerceAtLeast(1.0)
+                val unitPrice = if (boughtUnits > 0.0) amount / boughtUnits else amount
+                val defaultCat = uiState.value.settings.ingredientCategories.firstOrNull {
+                    it.equals(category, ignoreCase = true)
+                } ?: uiState.value.settings.ingredientCategories.firstOrNull() ?: "Outros"
+                val newIng = CloudIngredient(
+                    id = "",
+                    userId = ownerId,
+                    name = title.trim(),
+                    category = defaultCat,
+                    brand = brand.trim(),
+                    purchaseLocation = purchaseLocation.trim(),
+                    packageQuantity = (packageQuantity ?: 1.0).coerceAtLeast(0.01),
+                    packageUnit = packageUnit?.takeIf { it.isNotBlank() } ?: "un",
+                    packagePrice = unitPrice.coerceAtLeast(0.0),
+                    stockQuantity = 0.0
+                )
+                val saveNewRes = cloudRepository.saveIngredient(ownerId, newIng)
+                saveNewRes.onSuccess { newId ->
+                    resolvedIngredient = newIng.copy(id = newId)
+                    createdNewCatalogIng = true
+                }
+            }
+
             val entryRes = cloudRepository.saveFinancialEntry(
                 userId = ownerId,
                 entry = CloudFinancialEntry(
@@ -791,7 +842,7 @@ class PrecificaViewModel(
                     title = title,
                     category = category,
                     amount = amount,
-                    ingredientId = ingredientId,
+                    ingredientId = resolvedIngredient?.id ?: ingredientId,
                     purchasedQuantity = purchasedQuantity,
                     packageQuantity = packageQuantity,
                     packageUnit = packageUnit,
@@ -801,16 +852,42 @@ class PrecificaViewModel(
                 )
             )
             entryRes.onSuccess {
-                var syncedCatalog = false
-                if (ingredientToUpdate != null && ingredientToUpdate.id.isNotBlank()) {
-                    val ingRes = cloudRepository.saveIngredient(
+                var addedStock = false
+                if (shouldSyncStock) {
+                    val units = (purchasedQuantity ?: 1.0).coerceAtLeast(0.01)
+                    val pkgQty = (packageQuantity ?: resolvedIngredient?.packageQuantity ?: 1.0).coerceAtLeast(0.01)
+                    val pkgUnit = packageUnit?.takeIf { it.isNotBlank() }
+                        ?: resolvedIngredient?.packageUnit
+                        ?: "un"
+                    val stockRes = cloudRepository.applyStockMovementsBatch(
                         userId = ownerId,
-                        ingredient = ingredientToUpdate.copy(userId = ownerId)
+                        entries = listOf(
+                            FirestorePrecificaRepository.StockBatchEntry(
+                                existingIngredient = resolvedIngredient,
+                                productName = title.trim().ifBlank { resolvedIngredient?.name.orEmpty() },
+                                category = resolvedIngredient?.category ?: category,
+                                brand = brand.trim().ifBlank { resolvedIngredient?.brand.orEmpty() },
+                                movementType = CloudStockMovement.TYPE_IN,
+                                unitsCount = units,
+                                unitQuantity = pkgQty,
+                                unitSymbol = pkgUnit,
+                                source = stockSource,
+                                notes = buildString {
+                                    append("Compra via Caixa")
+                                    if (purchaseLocation.isNotBlank()) append(" • ${purchaseLocation.trim()}")
+                                    if (notes.isNotBlank()) append(" • ${notes.trim()}")
+                                }
+                            )
+                        )
                     )
-                    syncedCatalog = ingRes.isSuccess
+                    addedStock = stockRes.isSuccess
                 }
+
                 val label = if (type == CloudFinancialEntry.TYPE_INCOME) "Receita" else "Despesa"
                 _feedbackMessage.value = when {
+                    addedStock && syncedCatalog -> "$label salva, preço atualizado e estoque somado!"
+                    addedStock && createdNewCatalogIng -> "$label salva, insumo criado no catálogo e estoque somado!"
+                    addedStock -> "$label salva e adicionada ao estoque!"
                     syncedCatalog -> "$label salva e preço do insumo atualizado nas receitas!"
                     id.isBlank() -> "$label registrada!"
                     else -> "$label atualizada!"
@@ -1206,6 +1283,10 @@ class PrecificaViewModel(
     fun confirmStockMovementsBatch(
         entries: List<FirestorePrecificaRepository.StockBatchEntry>,
         movementType: String,
+        logExpenseToCash: Boolean = false,
+        expenseAmount: Double = 0.0,
+        expenseCategory: String = "Insumos",
+        expenseLocation: String = "",
         onCompleted: () -> Unit = {}
     ) {
         if (entries.isEmpty()) return
@@ -1216,8 +1297,49 @@ class PrecificaViewModel(
                 userId = ownerId,
                 entries = entries
             ).onSuccess { count ->
+                var loggedToCash = false
+                if (logExpenseToCash && movementType == CloudStockMovement.TYPE_IN && expenseAmount > 0.0) {
+                    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    val monthKey = today.take(7)
+                    val summaryTitle = if (entries.size == 1) {
+                        entries.first().productName.ifBlank { "Compra de estoque" }
+                    } else {
+                        "Compra estoque ($count itens)"
+                    }
+                    val first = entries.firstOrNull()
+                    val single = entries.singleOrNull()
+                    val notesText = entries.joinToString(", ") {
+                        "${PricingCalculator.formatQuantity(it.unitsCount)}x ${it.productName}"
+                    }.take(300)
+                    val cashRes = cloudRepository.saveFinancialEntry(
+                        userId = ownerId,
+                        entry = CloudFinancialEntry(
+                            id = "",
+                            userId = ownerId,
+                            type = CloudFinancialEntry.TYPE_EXPENSE,
+                            granularity = CloudFinancialEntry.GRANULARITY_DAILY,
+                            monthKey = monthKey,
+                            entryDate = today,
+                            title = summaryTitle,
+                            category = expenseCategory.ifBlank { "Insumos" },
+                            amount = expenseAmount,
+                            ingredientId = single?.existingIngredient?.id,
+                            purchasedQuantity = single?.unitsCount,
+                            packageQuantity = single?.unitQuantity,
+                            packageUnit = single?.unitSymbol,
+                            brand = first?.brand.orEmpty(),
+                            purchaseLocation = expenseLocation.trim(),
+                            notes = "Via Estoque • $notesText"
+                        )
+                    )
+                    loggedToCash = cashRes.isSuccess
+                }
                 val actionLabel = if (movementType == CloudStockMovement.TYPE_OUT) "baixa(s)" else "entrada(s)"
-                _feedbackMessage.value = "$count $actionLabel registrada(s) no estoque!"
+                _feedbackMessage.value = if (loggedToCash) {
+                    "$count $actionLabel registrada(s) no estoque e lançada no Caixa!"
+                } else {
+                    "$count $actionLabel registrada(s) no estoque!"
+                }
                 _stockScanState.value = StockScanUiState.Idle
                 onCompleted()
             }.onFailure { err ->

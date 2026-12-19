@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RemoveCircle
 import androidx.compose.material3.AlertDialog
@@ -106,6 +107,12 @@ private data class EditableStockDraft(
     val selected: Boolean = true
 )
 
+private enum class StockCaptureMode(val label: String) {
+    PHOTO("Foto"),
+    VOICE("Voz"),
+    MANUAL("Manual")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StockAiDialog(
@@ -115,18 +122,29 @@ fun StockAiDialog(
     initialMovementType: String,
     initialIngredient: CloudIngredient? = null,
     onScanPhoto: (Bitmap?, String, String) -> Unit,
-    onConfirmBatch: (List<FirestorePrecificaRepository.StockBatchEntry>, String) -> Unit,
+    onConfirmBatch: (
+        entries: List<FirestorePrecificaRepository.StockBatchEntry>,
+        movementType: String,
+        logExpenseToCash: Boolean,
+        expenseAmount: Double,
+        expenseCategory: String,
+        expenseLocation: String
+    ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val editableCats = remember(categories) { categories.ifEmpty { listOf("Outros") } }
 
     var movementType by remember { mutableStateOf(initialMovementType) }
+    var captureMode by remember { mutableStateOf(StockCaptureMode.PHOTO) }
     var selectedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var extraHint by remember { mutableStateOf("") }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
+    var logExpenseToCash by remember { mutableStateOf(false) }
+    var expenseAmountText by remember { mutableStateOf("") }
+    var expenseLocationText by remember { mutableStateOf("") }
 
     val drafts = remember {
         mutableStateListOf<EditableStockDraft>().apply {
@@ -313,102 +331,140 @@ fun StockAiDialog(
                 }
 
                 if (showPhotoStep) {
-                    // STEP 1: Clean photo capture
+                    // Unified compact capture bar (Foto | Voz | Manual)
                     Column(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val preview = selectedBitmap
-                        if (preview != null) {
-                            Image(
-                                bitmap = preview.asImageBitmap(),
-                                contentDescription = "Foto dos produtos para estoque",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(210.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(140.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                    .clickable { launchCamera() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(16.dp)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            StockCaptureMode.entries.forEachIndexed { index, mode ->
+                                SegmentedButton(
+                                    selected = captureMode == mode,
+                                    onClick = {
+                                        permissionMessage = null
+                                        if (mode == StockCaptureMode.MANUAL) {
+                                            if (drafts.isEmpty()) {
+                                                val blank = EditableStockDraft(
+                                                    category = editableCats.first(),
+                                                    unitQtyText = "395",
+                                                    unitSymbol = "g"
+                                                )
+                                                drafts.add(blank)
+                                                expandedItemId = blank.id
+                                            }
+                                            showPhotoStep = false
+                                        } else {
+                                            captureMode = mode
+                                        }
+                                    },
+                                    enabled = !isLoading && !isSaving,
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = StockCaptureMode.entries.size
+                                    ),
+                                    icon = {
+                                        val icon = when (mode) {
+                                            StockCaptureMode.PHOTO -> Icons.Default.CameraAlt
+                                            StockCaptureMode.VOICE -> Icons.Default.Mic
+                                            StockCaptureMode.MANUAL -> Icons.Default.Edit
+                                        }
+                                        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier.testTag("stock_capture_${mode.name.lowercase()}")
                                 ) {
-                                    Icon(
-                                        Icons.Default.CameraAlt,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(32.dp)
-                                    )
-                                    Text(
-                                        text = "Fotografe um ou vários produtos juntos",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = "A IA monta a lista inteira automaticamente para você confirmar.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { launchCamera() },
-                                enabled = !isLoading && !isSaving,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("stock_ai_camera_btn")
-                            ) {
-                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Câmera")
+                        val preview = selectedBitmap
+                        if (captureMode == StockCaptureMode.PHOTO) {
+                            if (preview != null) {
+                                Image(
+                                    bitmap = preview.asImageBitmap(),
+                                    contentDescription = "Foto dos produtos para estoque",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(175.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(110.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                        .clickable { launchCamera() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(12.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.CameraAlt,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Text(
+                                            text = "Fotografe um ou vários itens juntos",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    galleryLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                enabled = !isLoading && !isSaving,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("stock_ai_gallery_btn")
-                            ) {
-                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Galeria")
-                            }
-                        }
 
-                        VoiceCaptureButton(
-                            idleLabel = "Falar itens para o estoque",
-                            enabled = !isLoading && !isSaving,
-                            testTag = "stock_ai_voice_btn",
-                            onResultText = { spoken ->
-                                extraHint = if (extraHint.isBlank()) spoken else "${extraHint.trim()}. $spoken"
-                            },
-                            onError = { permissionMessage = it }
-                        )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { launchCamera() },
+                                    enabled = !isLoading && !isSaving,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("stock_ai_camera_btn")
+                                ) {
+                                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Câmera", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        galleryLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    enabled = !isLoading && !isSaving,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("stock_ai_gallery_btn")
+                                ) {
+                                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Galeria", maxLines = 1)
+                                }
+                            }
+                        } else {
+                            VoiceCaptureButton(
+                                idleLabel = "Falar itens para o estoque",
+                                enabled = !isLoading && !isSaving,
+                                testTag = "stock_ai_voice_btn",
+                                onResultText = { spoken ->
+                                    extraHint = if (extraHint.isBlank()) spoken else "${extraHint.trim()}. $spoken"
+                                },
+                                onError = { permissionMessage = it }
+                            )
+                        }
 
                         if (permissionMessage != null) {
                             Text(
@@ -421,10 +477,15 @@ fun StockAiDialog(
                         OutlinedTextField(
                             value = extraHint,
                             onValueChange = { extraHint = it },
-                            label = { Text("Itens falados ou dica opcional") },
-                            placeholder = { Text("Ex: 3 latas de leite condensado Moça, 2 cremes de leite") },
+                            label = {
+                                Text(
+                                    if (captureMode == StockCaptureMode.PHOTO) "Dica opcional (ex: marca, qtd.)"
+                                    else "Itens falados ou digitados"
+                                )
+                            },
+                            placeholder = { Text("Ex: 3 leites condensados Moça, 2 cremes de leite") },
                             minLines = 1,
-                            maxLines = 3,
+                            maxLines = 2,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("stock_ai_hint_input")
@@ -451,7 +512,7 @@ fun StockAiDialog(
                                 enabled = !isLoading && !isSaving,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(50.dp)
+                                    .height(48.dp)
                                     .testTag("stock_ai_analyze_btn")
                             ) {
                                 if (isLoading) {
@@ -470,34 +531,16 @@ fun StockAiDialog(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            if (drafts.isNotEmpty()) {
+                        if (drafts.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center
+                            ) {
                                 TextButton(
                                     onClick = { showPhotoStep = false },
                                     modifier = Modifier.testTag("stock_back_to_list_btn")
                                 ) {
                                     Text("Voltar para lista (${drafts.size})")
-                                }
-                            } else {
-                                TextButton(
-                                    onClick = {
-                                        val blank = EditableStockDraft(
-                                            category = editableCats.first(),
-                                            unitQtyText = "395",
-                                            unitSymbol = "g"
-                                        )
-                                        drafts.add(blank)
-                                        expandedItemId = blank.id
-                                        showPhotoStep = false
-                                    },
-                                    modifier = Modifier.testTag("stock_manual_entry_btn")
-                                ) {
-                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Ou preencher manualmente")
                                 }
                             }
                         }
@@ -797,15 +840,16 @@ fun StockAiDialog(
                                                 }
                                             }
                                             if (linked == null) {
-                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    items(editableCats) { cat ->
-                                                        FilterChip(
-                                                            selected = draft.category == cat,
-                                                            onClick = { drafts[idx] = draft.copy(category = cat) },
-                                                            label = { Text(cat) }
-                                                        )
-                                                    }
-                                                }
+                                                CompactDropdownField(
+                                                    label = "Categoria",
+                                                    selectedValue = draft.category,
+                                                    options = editableCats,
+                                                    onOptionSelected = { cat ->
+                                                        drafts[idx] = draft.copy(category = cat)
+                                                    },
+                                                    testTag = "stock_item_category_dropdown_${draft.id}",
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
                                             }
                                             OutlinedTextField(
                                                 value = draft.notes,
@@ -821,12 +865,101 @@ fun StockAiDialog(
                         }
                     }
 
+                    // Clear origin banner on Entrada: saldo inicial (default) vs opcional lançar no Caixa
+                    if (!isOut) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = if (logExpenseToCash) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { logExpenseToCash = !logExpenseToCash },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = logExpenseToCash,
+                                        onCheckedChange = { logExpenseToCash = it },
+                                        modifier = Modifier.testTag("stock_log_cash_checkbox")
+                                    )
+                                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                        Text(
+                                            text = if (logExpenseToCash) {
+                                                "Lançar também como despesa no Caixa"
+                                            } else {
+                                                "Saldo inicial / já tinha em casa"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (logExpenseToCash) {
+                                                "Registra a compra no Caixa e soma no estoque."
+                                            } else {
+                                                "Não altera o Caixa. Marque se for compra nova."
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (logExpenseToCash) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = expenseAmountText,
+                                            onValueChange = {
+                                                expenseAmountText = it
+                                                formError = null
+                                            },
+                                            label = { Text("Total R$", maxLines = 1) },
+                                            placeholder = { Text("45.00") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("stock_expense_amount_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = expenseLocationText,
+                                            onValueChange = { expenseLocationText = it },
+                                            label = { Text("Local", maxLines = 1) },
+                                            placeholder = { Text("Opcional") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("stock_expense_location_input")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Bottom confirm button
                     Button(
                         onClick = {
                             val chosen = drafts.filter { it.selected }
                             if (chosen.isEmpty()) {
                                 formError = "Selecione ao menos 1 item para confirmar."
+                                return@Button
+                            }
+                            val parsedExpenseAmount = parseStockDouble(expenseAmountText)
+                            if (!isOut && logExpenseToCash && parsedExpenseAmount <= 0.0) {
+                                formError = "Informe o valor total (R$) para lançar no Caixa."
                                 return@Button
                             }
                             val entries = mutableListOf<FirestorePrecificaRepository.StockBatchEntry>()
@@ -865,7 +998,17 @@ fun StockAiDialog(
                                     )
                                 )
                             }
-                            onConfirmBatch(entries, movementType)
+                            val inferredExpCat = if (chosen.any { it.category.contains("embal", ignoreCase = true) } &&
+                                chosen.all { it.category.contains("embal", ignoreCase = true) }
+                            ) "Embalagens" else "Insumos"
+                            onConfirmBatch(
+                                entries,
+                                movementType,
+                                !isOut && logExpenseToCash,
+                                if (!isOut && logExpenseToCash) parsedExpenseAmount else 0.0,
+                                inferredExpCat,
+                                expenseLocationText.trim()
+                            )
                         },
                         enabled = !isLoading && !isSaving && selectedCount > 0,
                         colors = if (isOut) {

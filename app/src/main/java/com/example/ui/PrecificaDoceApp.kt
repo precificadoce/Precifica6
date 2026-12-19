@@ -407,10 +407,14 @@ fun PrecificaDoceApp(
                                 onScanStockPhoto = { bitmap, movementType, note ->
                                     viewModel.scanStockPhoto(bitmap, movementType, note)
                                 },
-                                onConfirmStockBatch = { entries, movType, onDone ->
+                                onConfirmStockBatch = { entries, movType, logCash, expAmt, expCat, expLoc, onDone ->
                                     viewModel.confirmStockMovementsBatch(
                                         entries = entries,
                                         movementType = movType,
+                                        logExpenseToCash = logCash,
+                                        expenseAmount = expAmt,
+                                        expenseCategory = expCat,
+                                        expenseLocation = expLoc,
                                         onCompleted = onDone
                                     )
                                 },
@@ -437,6 +441,11 @@ fun PrecificaDoceApp(
                                 entries = uiState.financialEntries,
                                 ingredients = uiState.ingredients,
                                 ingredientCategories = uiState.settings.ingredientCategories,
+                                receiptScanState = receiptScanState,
+                                onScanReceipt = { bitmap, note ->
+                                    viewModel.scanReceiptImage(bitmap, note)
+                                },
+                                onResetReceiptScan = { viewModel.resetReceiptScan() },
                                 openCreateTrigger = openFinanceDialogTrigger,
                                 onSaveIngredient = { name, cat, brand, location, qty, unit, price, onSaved ->
                                     viewModel.saveIngredient(
@@ -451,7 +460,7 @@ fun PrecificaDoceApp(
                                         onSaved = onSaved
                                     )
                                 },
-                                onSaveEntry = { id, type, granularity, monthKey, entryDate, title, category, amount, ingredientId, purchasedQty, packageQty, packageUnit, brand, purchaseLocation, notes, ingredientToUpdate, onSaved ->
+                                onSaveEntry = { id, type, granularity, monthKey, entryDate, title, category, amount, ingredientId, purchasedQty, packageQty, packageUnit, brand, purchaseLocation, notes, ingredientToUpdate, addToStock, stockSource, onSaved ->
                                     viewModel.saveFinancialEntry(
                                         id = id,
                                         type = type,
@@ -469,6 +478,8 @@ fun PrecificaDoceApp(
                                         purchaseLocation = purchaseLocation,
                                         notes = notes,
                                         ingredientToUpdate = ingredientToUpdate,
+                                        addToStock = addToStock,
+                                        stockSource = stockSource,
                                         onSaved = onSaved
                                     )
                                 },

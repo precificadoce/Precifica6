@@ -72,6 +72,7 @@ import com.example.ui.components.StockFilter
 import com.example.ui.components.StockShoppingListDialog
 import com.example.ui.components.StockStatus
 import com.example.ui.components.StockSubTab
+import com.example.ui.components.CompactDropdownField
 import com.example.ui.components.computeStockStatus
 import com.example.ui.components.stockSectionItems
 import com.example.viewmodel.ReceiptScanUiState
@@ -99,8 +100,12 @@ fun IngredientsScreen(
     onConfirmStockBatch: (
         entries: List<FirestorePrecificaRepository.StockBatchEntry>,
         movementType: String,
+        logExpenseToCash: Boolean,
+        expenseAmount: Double,
+        expenseCategory: String,
+        expenseLocation: String,
         onDone: () -> Unit
-    ) -> Unit = { _, _, _ -> },
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
     onUpdateMinStock: (String, Double) -> Unit = { _, _ -> },
     onResetStockScan: () -> Unit = {},
     onDeleteStockMovement: (String) -> Unit = {},
@@ -392,8 +397,8 @@ fun IngredientsScreen(
             initialMovementType = initialType,
             initialIngredient = initialIng,
             onScanPhoto = onScanStockPhoto,
-            onConfirmBatch = { entries, movType ->
-                onConfirmStockBatch(entries, movType) {
+            onConfirmBatch = { entries, movType, logCash, expAmt, expCat, expLoc ->
+                onConfirmStockBatch(entries, movType, logCash, expAmt, expCat, expLoc) {
                     stockDialogConfig = null
                 }
             },
@@ -550,81 +555,77 @@ fun IngredientFormDialog(
                         .fillMaxWidth()
                         .testTag("ingredient_name_input")
                 )
-                OutlinedTextField(
-                    value = brand,
-                    onValueChange = { brand = it },
-                    label = { Text("Marca do produto (opcional)") },
-                    placeholder = { Text("Ex: Moça, Nestlé, Italac") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ingredient_brand_input")
-                )
-                OutlinedTextField(
-                    value = purchaseLocation,
-                    onValueChange = { purchaseLocation = it },
-                    label = { Text("Onde foi comprado (opcional)") },
-                    placeholder = { Text("Ex: Atacadão, Assaí, Loja de Festas") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ingredient_purchase_location_input")
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = brand,
+                        onValueChange = { brand = it },
+                        label = { Text("Marca", maxLines = 1) },
+                        placeholder = { Text("Opcional") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ingredient_brand_input")
+                    )
+                    OutlinedTextField(
+                        value = purchaseLocation,
+                        onValueChange = { purchaseLocation = it },
+                        label = { Text("Local", maxLines = 1) },
+                        placeholder = { Text("Opcional") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ingredient_purchase_location_input")
+                    )
+                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Categoria", style = MaterialTheme.typography.labelMedium)
-                    if (onManageCategories != null) {
+                CompactDropdownField(
+                    label = "Categoria",
+                    selectedValue = category,
+                    options = editableCats,
+                    onOptionSelected = { category = it },
+                    testTag = "ingredient_category_dropdown",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (onManageCategories != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
                         TextButton(onClick = onManageCategories) {
                             Text("Editar categorias")
                         }
                     }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(editableCats) { cat ->
-                        FilterChip(
-                            selected = category == cat,
-                            onClick = { category = cat },
-                            label = { Text(cat) }
-                        )
-                    }
-                }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(
                         value = qtyText,
                         onValueChange = { qtyText = it },
-                        label = { Text("Qtd. embalagem") },
+                        label = { Text("Emb.", maxLines = 1) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.95f)
                             .testTag("ingredient_qty_input")
+                    )
+                    CompactDropdownField(
+                        label = "Un.",
+                        selectedValue = selectedUnit.symbol,
+                        options = MeasurementUnit.entries.map { it.symbol },
+                        onOptionSelected = { sym -> selectedUnit = MeasurementUnit.fromSymbol(sym) },
+                        testTag = "ingredient_unit_dropdown",
+                        modifier = Modifier.weight(0.9f)
                     )
                     OutlinedTextField(
                         value = priceText,
                         onValueChange = { priceText = it },
-                        label = { Text("Preço pago (R$)") },
+                        label = { Text("Preço R$", maxLines = 1) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1.05f)
                             .testTag("ingredient_price_input")
                     )
-                }
-
-                Text("Unidade da embalagem", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(MeasurementUnit.entries) { unit ->
-                        FilterChip(
-                            selected = selectedUnit == unit,
-                            onClick = { selectedUnit = unit },
-                            label = { Text(unit.symbol) }
-                        )
-                    }
                 }
 
                 if (parsedQty > 0 && parsedPrice > 0) {
