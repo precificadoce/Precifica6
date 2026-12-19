@@ -86,7 +86,7 @@ import java.io.File
 fun ReceiptScannerAiDialog(
     state: ReceiptScanUiState,
     categories: List<String>,
-    onScanBitmap: (Bitmap, String) -> Unit,
+    onScanBitmap: (Bitmap?, String) -> Unit,
     onSaveSelected: (List<ScannedReceiptIngredient>) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -186,7 +186,7 @@ fun ReceiptScannerAiDialog(
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Ler Cupom ou Lista com IA",
+                            text = "Insumos por Foto ou Voz (IA)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -197,7 +197,7 @@ fun ReceiptScannerAiDialog(
                 }
 
                 Text(
-                    text = "Envie uma foto da nota fiscal ou lista de compras para preencher seus insumos automaticamente.",
+                    text = "Envie foto do cupom ou fale os insumos (nome, marca, quantidade e preço) para cadastrar tudo de uma vez.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -257,13 +257,25 @@ fun ReceiptScannerAiDialog(
                 }
 
                 if (state !is ReceiptScanUiState.Ready && state !is ReceiptScanUiState.Saving) {
+                    VoiceCaptureButton(
+                        idleLabel = "Falar insumos pelo microfone",
+                        enabled = state !is ReceiptScanUiState.Loading,
+                        testTag = "receipt_voice_btn",
+                        onResultText = { spoken ->
+                            extraNote = if (extraNote.isBlank()) spoken else "${extraNote.trim()}. $spoken"
+                        },
+                        onError = { permissionMessage = it }
+                    )
                     OutlinedTextField(
                         value = extraNote,
                         onValueChange = { extraNote = it },
-                        label = { Text("Observação opcional") },
-                        placeholder = { Text("Ex: ignorar itens pessoais") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        label = { Text("Insumos falados ou observação") },
+                        placeholder = { Text("Ex: Leite condensado Moça 395g por 7,50; açúcar 1kg por 5 reais") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("receipt_text_input")
                     )
                 }
 
@@ -278,7 +290,7 @@ fun ReceiptScannerAiDialog(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
                             Spacer(Modifier.width(12.dp))
-                            Text("Lendo itens do cupom com Gemini...")
+                            Text("Organizando insumos com Gemini...")
                         }
                     }
                     ReceiptScanUiState.Saving -> {
@@ -354,16 +366,16 @@ fun ReceiptScannerAiDialog(
                     } else {
                         Button(
                             onClick = {
-                                selectedBitmap?.let { onScanBitmap(it, extraNote) }
+                                onScanBitmap(selectedBitmap, extraNote)
                             },
-                            enabled = selectedBitmap != null && state !is ReceiptScanUiState.Loading,
+                            enabled = (selectedBitmap != null || extraNote.isNotBlank()) && state !is ReceiptScanUiState.Loading,
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("receipt_analyze_btn")
                         ) {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Analisar Cupom")
+                            Text(if (selectedBitmap != null) "Analisar Cupom" else "Identificar Itens")
                         }
                     }
                 }
@@ -781,17 +793,27 @@ fun RecipeAiImportDialog(
 
                     else -> {
                         Text(
-                            text = "Cole uma receita de texto ou envie uma foto. A IA separa Massa, Recheio e Cobertura, calcula o gás e vincula aos seus insumos.",
+                            text = "Fale, cole o texto ou envie foto da receita. A IA separa Massa, Recheio e Cobertura, calcula o gás e vincula aos seus insumos.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        VoiceCaptureButton(
+                            idleLabel = "Falar produto e ingredientes",
+                            enabled = state !is RecipeAiUiState.Loading,
+                            testTag = "recipe_ai_voice_btn",
+                            onResultText = { spoken ->
+                                recipeText = if (recipeText.isBlank()) spoken else "${recipeText.trim()}. $spoken"
+                            },
+                            onError = { permissionMessage = it }
                         )
 
                         OutlinedTextField(
                             value = recipeText,
                             onValueChange = { recipeText = it },
-                            label = { Text("Texto da receita (opcional se enviar foto)") },
-                            placeholder = { Text("Ex: Massa: 4 ovos, 200g farinha... Recheio: 1 lata de leite condensado...") },
-                            minLines = 4,
+                            label = { Text("Texto ou fala da receita") },
+                            placeholder = { Text("Ex: Brigadeiro gourmet, rende 30 unidades, 1 lata leite condensado, 1 caixa creme de leite...") },
+                            minLines = 3,
                             maxLines = 6,
                             modifier = Modifier
                                 .fillMaxWidth()

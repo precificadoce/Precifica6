@@ -114,7 +114,7 @@ fun StockAiDialog(
     categories: List<String>,
     initialMovementType: String,
     initialIngredient: CloudIngredient? = null,
-    onScanPhoto: (Bitmap, String, String) -> Unit,
+    onScanPhoto: (Bitmap?, String, String) -> Unit,
     onConfirmBatch: (List<FirestorePrecificaRepository.StockBatchEntry>, String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -400,6 +400,16 @@ fun StockAiDialog(
                             }
                         }
 
+                        VoiceCaptureButton(
+                            idleLabel = "Falar itens para o estoque",
+                            enabled = !isLoading && !isSaving,
+                            testTag = "stock_ai_voice_btn",
+                            onResultText = { spoken ->
+                                extraHint = if (extraHint.isBlank()) spoken else "${extraHint.trim()}. $spoken"
+                            },
+                            onError = { permissionMessage = it }
+                        )
+
                         if (permissionMessage != null) {
                             Text(
                                 text = permissionMessage!!,
@@ -408,18 +418,17 @@ fun StockAiDialog(
                             )
                         }
 
-                        if (preview != null) {
-                            OutlinedTextField(
-                                value = extraHint,
-                                onValueChange = { extraHint = it },
-                                label = { Text("Dica opcional") },
-                                placeholder = { Text("Ex: 3 latas de leite condensado, 2 cremes de leite") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("stock_ai_hint_input")
-                            )
-                        }
+                        OutlinedTextField(
+                            value = extraHint,
+                            onValueChange = { extraHint = it },
+                            label = { Text("Itens falados ou dica opcional") },
+                            placeholder = { Text("Ex: 3 latas de leite condensado Moça, 2 cremes de leite") },
+                            minLines = 1,
+                            maxLines = 3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("stock_ai_hint_input")
+                        )
 
                         if (state is StockScanUiState.Error) {
                             Surface(
@@ -436,7 +445,7 @@ fun StockAiDialog(
                             }
                         }
 
-                        if (preview != null) {
+                        if (preview != null || extraHint.isNotBlank()) {
                             Button(
                                 onClick = { onScanPhoto(preview, movementType, extraHint) },
                                 enabled = !isLoading && !isSaving,

@@ -1076,7 +1076,13 @@ class PrecificaViewModel(
         _receiptScanState.value = ReceiptScanUiState.Idle
     }
 
-    fun scanReceiptImage(bitmap: Bitmap, extraNote: String = "") {
+    fun scanReceiptImage(bitmap: Bitmap?, extraNote: String = "") {
+        if (bitmap == null && extraNote.isBlank()) {
+            _receiptScanState.value = ReceiptScanUiState.Error(
+                "Envie uma foto ou fale/digite os insumos que deseja cadastrar."
+            )
+            return
+        }
         viewModelScope.launch {
             _receiptScanState.value = ReceiptScanUiState.Loading
             try {
@@ -1087,7 +1093,7 @@ class PrecificaViewModel(
                 )
                 if (items.isEmpty()) {
                     _receiptScanState.value = ReceiptScanUiState.Error(
-                        "Nenhum insumo de confeitaria foi encontrado nesta imagem. Tente uma foto mais nítida."
+                        "Nenhum insumo de confeitaria foi encontrado. Tente ser mais claro ou usar uma foto mais nítida."
                     )
                 } else {
                     _receiptScanState.value = ReceiptScanUiState.Ready(items)
@@ -1156,7 +1162,13 @@ class PrecificaViewModel(
         _stockScanState.value = StockScanUiState.Idle
     }
 
-    fun scanStockPhoto(bitmap: Bitmap, movementType: String, extraNote: String = "") {
+    fun scanStockPhoto(bitmap: Bitmap?, movementType: String, extraNote: String = "") {
+        if (bitmap == null && extraNote.isBlank()) {
+            _stockScanState.value = StockScanUiState.Error(
+                "Tire uma foto ou fale/digite os itens para o estoque."
+            )
+            return
+        }
         viewModelScope.launch {
             _stockScanState.value = StockScanUiState.Loading
             try {
@@ -1170,7 +1182,7 @@ class PrecificaViewModel(
                 )
                 if (items.isEmpty()) {
                     _stockScanState.value = StockScanUiState.Error(
-                        "Não foi possível identificar nenhum produto nesta foto. Tente aproximar os rótulos."
+                        "Não foi possível identificar nenhum produto. Tente aproximar os rótulos ou falar o nome e quantidade."
                     )
                 } else {
                     _stockScanState.value = StockScanUiState.Ready(items)

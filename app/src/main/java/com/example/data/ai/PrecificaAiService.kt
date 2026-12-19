@@ -569,19 +569,25 @@ class PrecificaAiService {
     }
 
     suspend fun parseReceiptFromImage(
-        bitmap: Bitmap,
+        bitmap: Bitmap?,
         extraNote: String,
         ingredientCategories: List<String>
     ): List<ScannedReceiptIngredient> {
         val allowedCategories = ingredientCategories.ifEmpty { listOf("Outros") }
         val prompt = content {
-            image(bitmap)
+            if (bitmap != null) {
+                image(bitmap)
+            }
             text(
                 buildString {
-                    appendLine("Analise a imagem do cupom fiscal ou lista de compras e extraia todos os insumos/embalagens de confeitaria.")
+                    if (bitmap != null) {
+                        appendLine("Analise a imagem do cupom fiscal ou lista de compras e extraia todos os insumos/embalagens de confeitaria.")
+                    } else {
+                        appendLine("Analise a descrição falada/digitada pelo usuário e extraia todos os insumos/embalagens de confeitaria com nome, marca (se citada), quantidade da embalagem, unidade e preço pago em reais (0 se não citado).")
+                    }
                     appendLine("Use preferencialmente estas categorias: ${allowedCategories.joinToString(", ")}.")
                     if (extraNote.isNotBlank()) {
-                        appendLine("Observação do usuário: $extraNote")
+                        appendLine(if (bitmap != null) "Observação do usuário: $extraNote" else "Texto ditado/digitado: $extraNote")
                     }
                 }
             )
@@ -632,7 +638,7 @@ class PrecificaAiService {
     }
 
     suspend fun identifyStockItemsFromImage(
-        bitmap: Bitmap,
+        bitmap: Bitmap?,
         movementType: String,
         extraNote: String,
         catalogIngredients: List<CloudIngredient>,
@@ -650,18 +656,24 @@ class PrecificaAiService {
         val modeLabel = if (movementType == "OUT") "BAIXA (saída)" else "ENTRADA"
 
         val prompt = content {
-            image(bitmap)
+            if (bitmap != null) {
+                image(bitmap)
+            }
             text(
                 buildString {
                     appendLine("Operação: $modeLabel de estoque.")
-                    appendLine("Liste TODOS os produtos/ingredientes distintos visíveis na foto, com marca, tamanho de cada embalagem e quantidade de unidades.")
+                    if (bitmap != null) {
+                        appendLine("Liste TODOS os produtos/ingredientes distintos visíveis na foto, com marca, tamanho de cada embalagem e quantidade de unidades.")
+                    } else {
+                        appendLine("Extraia TODOS os produtos/ingredientes ditados ou digitados pelo usuário, com marca (se citada), tamanho de cada embalagem (use o padrão brasileiro se não dito), unidade e quantidade de unidades.")
+                    }
                     appendLine("Use preferencialmente estas categorias: ${allowedCategories.joinToString(", ")}.")
                     appendLine()
                     appendLine("Catálogo de insumos cadastrados:")
                     appendLine(catalogLines)
                     if (extraNote.isNotBlank()) {
                         appendLine()
-                        appendLine("Observação do usuário: ${extraNote.trim()}")
+                        appendLine(if (bitmap != null) "Observação do usuário: ${extraNote.trim()}" else "Itens ditados/digitados: ${extraNote.trim()}")
                     }
                 }
             )

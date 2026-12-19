@@ -92,10 +92,10 @@ fun IngredientsScreen(
     stockMovements: List<CloudStockMovement> = emptyList(),
     receiptScanState: ReceiptScanUiState = ReceiptScanUiState.Idle,
     stockScanState: StockScanUiState = StockScanUiState.Idle,
-    onScanReceipt: (Bitmap, String) -> Unit = { _, _ -> },
+    onScanReceipt: (Bitmap?, String) -> Unit = { _, _ -> },
     onSaveScannedIngredients: (List<ScannedReceiptIngredient>, () -> Unit) -> Unit = { _, _ -> },
     onResetReceiptScan: () -> Unit = {},
-    onScanStockPhoto: (Bitmap, String, String) -> Unit = { _, _, _ -> },
+    onScanStockPhoto: (Bitmap?, String, String) -> Unit = { _, _, _ -> },
     onConfirmStockBatch: (
         entries: List<FirestorePrecificaRepository.StockBatchEntry>,
         movementType: String,
@@ -238,7 +238,7 @@ fun IngredientsScreen(
                 ) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Ler Cupom ou Nota Fiscal com IA")
+                    Text("Cadastrar por Cupom, Foto ou Voz (IA)")
                 }
             }
 
