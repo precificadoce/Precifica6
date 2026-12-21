@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -78,10 +80,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import android.graphics.RectF
 import com.example.domain.AnvisaNutritionRules
 import com.example.domain.NutritionLabelData
 import com.example.domain.NutritionLabelSize
 import com.example.util.MediaAndPrintHelper
+import com.example.util.NutritionLabelPdfRenderer
 import com.example.viewmodel.NutritionLabelUiState
 import com.example.viewmodel.PricedRecipe
 import java.text.SimpleDateFormat
@@ -246,16 +252,22 @@ fun NutritionLabelDialog(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Authentic black-on-white ANVISA square preview
-                        Box(
+                        // Live WYSIWYG preview matching the exact PDF renderer, aspect ratio and auto-fit Helvetica typography
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             AnvisaLabelPreviewCard(
                                 data = current,
                                 businessName = businessName,
-                                labelSize = selectedSize,
-                                modifier = Modifier.fillMaxWidth()
+                                labelSize = selectedSize
+                            )
+                            Text(
+                                text = "Prévia exata • ${selectedSize.displayLabel} • Helvetica (auto-ajuste no esquadro)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
 
@@ -722,253 +734,38 @@ private fun AnvisaLabelPreviewCard(
     labelSize: NutritionLabelSize,
     modifier: Modifier = Modifier
 ) {
-    val unit = data.unitSymbol
-    val portionsText = AnvisaNutritionRules.formatServings(data.servingsPerPackage)
-    val portionSizeText = AnvisaNutritionRules.formatGrams(data.servingSize)
-    val warnings = data.frontOfPackWarnings
-    val verticalGap = when (labelSize) {
-        NutritionLabelSize.SIZE_6X6 -> 3.dp
-        NutritionLabelSize.SIZE_6X8 -> 5.dp
-        NutritionLabelSize.SIZE_6X10 -> 7.dp
-        NutritionLabelSize.SIZE_8X8 -> 5.dp
-    }
-    val ingMaxLines = when (labelSize) {
-        NutritionLabelSize.SIZE_6X6 -> 2
-        NutritionLabelSize.SIZE_6X8 -> 4
-        NutritionLabelSize.SIZE_6X10 -> 6
-        NutritionLabelSize.SIZE_8X8 -> 3
-    }
-    val cardPad = when (labelSize) {
-        NutritionLabelSize.SIZE_6X6 -> 8.dp
-        NutritionLabelSize.SIZE_6X8 -> 10.dp
-        NutritionLabelSize.SIZE_6X10 -> 12.dp
-        NutritionLabelSize.SIZE_8X8 -> 11.dp
+    val ratio = labelSize.widthMm.toFloat() / labelSize.heightMm.toFloat()
+    val maxWidthDp = when (labelSize) {
+        NutritionLabelSize.SIZE_6X6 -> 276.dp
+        NutritionLabelSize.SIZE_6X8 -> 252.dp
+        NutritionLabelSize.SIZE_6X10 -> 216.dp
+        NutritionLabelSize.SIZE_8X8 -> 312.dp
     }
 
-    Column(
+    Box(
         modifier = modifier
-            .background(Color.White, RoundedCornerShape(6.dp))
-            .border(1.dp, Color.Black, RoundedCornerShape(6.dp))
-            .padding(cardPad),
-        verticalArrangement = Arrangement.spacedBy(verticalGap)
+            .widthIn(max = maxWidthDp)
+            .fillMaxWidth()
+            .aspectRatio(ratio)
+            .background(Color.White, RoundedCornerShape(4.dp))
+            .border(1.dp, Color.Black.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
+            .padding(2.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = data.productName.uppercase(),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color.Black,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (businessName.isNotBlank()) {
-                Text(
-                    text = businessName,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.Black,
-                    maxLines = 1
-                )
-            }
-        }
-
-        if (warnings.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, Color.Black, RoundedCornerShape(3.dp))
-                    .padding(horizontal = 5.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                // Vector magnifying glass ("lupa")
-                Canvas(modifier = Modifier.size(13.dp)) {
-                    val stroke = Stroke(width = 2.2f, cap = StrokeCap.Round)
-                    drawCircle(
-                        color = Color.Black,
-                        radius = size.minDimension * 0.31f,
-                        center = Offset(size.width * 0.42f, size.height * 0.42f),
-                        style = stroke
-                    )
-                    drawLine(
-                        color = Color.Black,
-                        start = Offset(size.width * 0.64f, size.height * 0.64f),
-                        end = Offset(size.width * 0.90f, size.height * 0.90f),
-                        strokeWidth = 2.6f,
-                        cap = StrokeCap.Round
-                    )
-                }
-                Text(
-                    text = "ALTO EM",
-                    fontSize = 7.5.sp,
-                    fontWeight = FontWeight.Black,
-                    color = Color.Black
-                )
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    warnings.forEach { w ->
-                        Box(
-                            modifier = Modifier
-                                .background(Color.Black, RoundedCornerShape(2.dp))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = w,
-                                fontSize = 6.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Official ANVISA table
-        Column(
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, Color.Black)
+                .aspectRatio(ratio)
         ) {
-            Text(
-                text = "INFORMAÇÃO NUTRICIONAL",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Black,
-                color = Color.Black,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-            HorizontalDivider(thickness = 1.dp, color = Color.Black)
-            Text(
-                text = "Porções por embalagem: $portionsText • Porção: $portionSizeText $unit (${data.householdMeasure})",
-                fontSize = 7.5.sp,
-                color = Color.Black,
-                lineHeight = 9.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-            HorizontalDivider(thickness = 1.dp, color = Color.Black)
-            PreviewNutRow("", "100 $unit", "$portionSizeText $unit", "%VD*", isHeader = true)
-            HorizontalDivider(thickness = 1.dp, color = Color.Black)
-            PreviewNutRow("Valor energético (kcal)", AnvisaNutritionRules.formatEnergy(data.energyKcal100), AnvisaNutritionRules.formatEnergy(data.energyKcalPortion), "${data.vdEnergyPercent()}")
-            PreviewNutRow("Carboidratos (g)", AnvisaNutritionRules.formatGrams(data.carbsG100), AnvisaNutritionRules.formatGrams(data.carbsGPortion), "${data.vdCarbsPercent()}")
-            PreviewNutRow("  Açúcares totais (g)", AnvisaNutritionRules.formatGrams(data.totalSugarsG100), AnvisaNutritionRules.formatGrams(data.totalSugarsGPortion), "")
-            PreviewNutRow("    Açúcares adicionados (g)", AnvisaNutritionRules.formatGrams(data.addedSugarsG100), AnvisaNutritionRules.formatGrams(data.addedSugarsGPortion), "${data.vdAddedSugarsPercent()}")
-            PreviewNutRow("Proteínas (g)", AnvisaNutritionRules.formatGrams(data.proteinsG100), AnvisaNutritionRules.formatGrams(data.proteinsGPortion), "${data.vdProteinsPercent()}")
-            PreviewNutRow("Gorduras totais (g)", AnvisaNutritionRules.formatGrams(data.totalFatsG100), AnvisaNutritionRules.formatGrams(data.totalFatsGPortion), "${data.vdTotalFatsPercent()}")
-            PreviewNutRow("  Gorduras saturadas (g)", AnvisaNutritionRules.formatGrams(data.saturatedFatsG100), AnvisaNutritionRules.formatGrams(data.saturatedFatsGPortion), "${data.vdSaturatedFatsPercent()}")
-            PreviewNutRow("  Gorduras trans (g)", AnvisaNutritionRules.formatGrams(data.transFatsG100), AnvisaNutritionRules.formatGrams(data.transFatsGPortion), "${data.vdTransFatsPercent()}")
-            PreviewNutRow("Fibras alimentares (g)", AnvisaNutritionRules.formatGrams(data.fiberG100), AnvisaNutritionRules.formatGrams(data.fiberGPortion), "${data.vdFiberPercent()}")
-            PreviewNutRow("Sódio (mg)", AnvisaNutritionRules.formatMg(data.sodiumMg100), AnvisaNutritionRules.formatMg(data.sodiumMgPortion), "${data.vdSodiumPercent()}", drawBottomDivider = false)
-        }
-
-        Text(
-            text = "*Percentual de valores diários fornecidos pela porção.",
-            fontSize = 6.8.sp,
-            color = Color.Black
-        )
-
-        val glutenLabel = if (data.containsGluten) "CONTÉM GLÚTEN." else "NÃO CONTÉM GLÚTEN."
-        val lactoseLabel = if (data.containsLactose) " CONTÉM LACTOSE." else ""
-        if (data.ingredientsList.isNotBlank()) {
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("Ingr.: ") }
-                    append(data.ingredientsList)
-                },
-                fontSize = 7.sp,
-                color = Color.Black,
-                lineHeight = 9.sp,
-                maxLines = ingMaxLines,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Text(
-            text = buildString {
-                if (data.allergensText.isNotBlank()) append("${data.allergensText.trim()} ")
-                append(glutenLabel)
-                append(lactoseLabel)
-            },
-            fontSize = 7.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.Black,
-            lineHeight = 9.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        HorizontalDivider(thickness = 0.75.dp, color = Color.Black)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Fab.: ${data.manufactureDate}",
-                fontSize = 8.sp,
-                color = Color.Black
-            )
-            Text(
-                text = "VAL.: ${data.expirationDate}",
-                fontSize = 8.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color.Black
-            )
-            if (data.batchCode.isNotBlank()) {
-                Text(
-                    text = "Lote: ${data.batchCode}",
-                    fontSize = 7.5.sp,
-                    color = Color.Black
+            drawIntoCanvas { composeCanvas ->
+                NutritionLabelPdfRenderer.drawLabel(
+                    canvas = composeCanvas.nativeCanvas,
+                    rect = RectF(0f, 0f, size.width, size.height),
+                    data = data,
+                    businessName = businessName,
+                    labelSize = labelSize,
+                    drawCutBorder = true
                 )
             }
         }
-        if (data.storageNote.isNotBlank()) {
-            Text(
-                text = data.storageNote,
-                fontSize = 6.8.sp,
-                color = Color.Black,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-}
-
-@Composable
-private fun PreviewNutRow(
-    name: String,
-    col100: String,
-    colPortion: String,
-    colVd: String,
-    isHeader: Boolean = false,
-    drawBottomDivider: Boolean = true
-) {
-    val weight = if (isHeader) FontWeight.Bold else FontWeight.Normal
-    val size = if (isHeader) 7.sp else 7.5.sp
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 1.5.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(name, fontSize = size, fontWeight = weight, color = Color.Black, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(2.3f))
-        Text(col100, fontSize = size, fontWeight = weight, color = Color.Black, textAlign = TextAlign.Center, modifier = Modifier.weight(0.75f))
-        Text(colPortion, fontSize = size, fontWeight = weight, color = Color.Black, textAlign = TextAlign.Center, modifier = Modifier.weight(0.75f))
-        Text(colVd, fontSize = size, fontWeight = weight, color = Color.Black, textAlign = TextAlign.Center, modifier = Modifier.weight(0.6f))
-    }
-    if (drawBottomDivider) {
-        HorizontalDivider(thickness = 0.5.dp, color = Color.Black)
     }
 }
