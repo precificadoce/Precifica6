@@ -30,6 +30,7 @@ import com.example.data.remote.FirestorePrecificaRepository
 import com.example.domain.GasCylinderType
 import com.example.domain.GasUsageMode
 import com.example.domain.MeasurementUnit
+import com.example.domain.NutritionLabelData
 import com.example.domain.PricedIngredientLine
 import com.example.domain.PricingCalculator
 import com.example.domain.RecipePricingBreakdown
@@ -134,6 +135,13 @@ sealed interface QuoteWhatsAppUiState {
     data class Error(val message: String) : QuoteWhatsAppUiState
 }
 
+sealed interface NutritionLabelUiState {
+    data object Idle : NutritionLabelUiState
+    data object Loading : NutritionLabelUiState
+    data class Ready(val data: NutritionLabelData) : NutritionLabelUiState
+    data class Error(val message: String) : NutritionLabelUiState
+}
+
 private const val AI_TAG = "PrecificaAiVM"
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -164,6 +172,9 @@ class PrecificaViewModel(
 
     private val _quoteWhatsAppState = MutableStateFlow<QuoteWhatsAppUiState>(QuoteWhatsAppUiState.Idle)
     val quoteWhatsAppState: StateFlow<QuoteWhatsAppUiState> = _quoteWhatsAppState.asStateFlow()
+
+    private val _nutritionLabelState = MutableStateFlow<NutritionLabelUiState>(NutritionLabelUiState.Idle)
+    val nutritionLabelState: StateFlow<NutritionLabelUiState> = _nutritionLabelState.asStateFlow()
 
     private val _syncError = MutableStateFlow<String?>(null)
     private val _isSharingBusy = MutableStateFlow(false)
@@ -1555,6 +1566,41 @@ class PrecificaViewModel(
                 Log.e(AI_TAG, "Quote WhatsApp generation failed", e)
                 _quoteWhatsAppState.value = QuoteWhatsAppUiState.Error(
                     e.localizedMessage ?: "Não foi possível gerar a mensagem."
+                )
+            }
+        }
+    }
+
+    fun resetNutritionLabel() {
+        _nutritionLabelState.value = NutritionLabelUiState.Idle
+    }
+
+    fun generateNutritionLabel(pricedRecipe: PricedRecipe) {
+        if (pricedRecipe.lines.isEmpty()) {
+            _nutritionLabelState.value = NutritionLabelUiState.Error(
+                "Adicione ingredientes à ficha técnica antes de gerar a tabela nutricional."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _nutritionLabelState.value = NutritionLabelUiState.Loading
+            try {
+                val result = aiService.calculateNutritionLabel(
+                    pricedRecipe = pricedRecipe,
+                    allRecipes = uiState.value.recipes
+                )
+                _nutritionLabelState.value = NutritionLabelUiState.Ready(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_TAG, "Nutrition label calculation timed out", e)
+                _nutritionLabelState.value = NutritionLabelUiState.Error(
+                    "O cálculo nutricional demorou muito e expirou. Tente novamente."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_TAG, "Nutrition label calculation failed", e)
+                _nutritionLabelState.value = NutritionLabelUiState.Error(
+                    e.localizedMessage ?: "Não foi possível calcular a tabela nutricional com a IA."
                 )
             }
         }

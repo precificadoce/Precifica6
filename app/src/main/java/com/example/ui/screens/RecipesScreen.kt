@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +60,7 @@ fun RecipesScreen(
     onOpenDetail: (String) -> Unit,
     onDuplicateProduct: (String) -> Unit,
     onOpenAiAdvisor: (String?) -> Unit = {},
+    onOpenNutritionLabel: (PricedRecipe) -> Unit = {},
     onLoadStarterCatalog: () -> Unit,
     onAddCategory: (String) -> Unit,
     onRenameCategory: (String, String) -> Unit,
@@ -179,7 +181,8 @@ fun RecipesScreen(
                 ProductListCard(
                     priced = priced,
                     onClick = { onOpenDetail(priced.recipe.id) },
-                    onDuplicate = { onDuplicateProduct(priced.recipe.id) }
+                    onDuplicate = { onDuplicateProduct(priced.recipe.id) },
+                    onOpenNutritionLabel = { onOpenNutritionLabel(priced) }
                 )
             }
         }
@@ -190,7 +193,8 @@ fun RecipesScreen(
 private fun ProductListCard(
     priced: PricedRecipe,
     onClick: () -> Unit,
-    onDuplicate: () -> Unit
+    onDuplicate: () -> Unit,
+    onOpenNutritionLabel: () -> Unit
 ) {
     val photoPath = priced.recipe.photoPath
     val singularUnit = PricingCalculator.singularizeYieldUnit(priced.breakdown.yieldUnit)
@@ -244,14 +248,25 @@ private fun ProductListCard(
                         IconButton(
                             onClick = onDuplicate,
                             modifier = Modifier
-                                .size(32.dp)
                                 .testTag("duplicate_product_btn_${priced.recipe.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ContentCopy,
                                 contentDescription = "Duplicar ${priced.recipe.name}",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenNutritionLabel,
+                            modifier = Modifier
+                                .testTag("nutrition_product_btn_${priced.recipe.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.TableChart,
+                                contentDescription = "Tabela nutricional de ${priced.recipe.name}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

@@ -6,6 +6,7 @@ import com.example.data.preferences.BusinessSettings
 import com.example.data.remote.CloudIngredient
 import com.example.domain.GasUsageMode
 import com.example.domain.MeasurementUnit
+import com.example.domain.NutritionLabelData
 import com.example.domain.PricingCalculator
 import com.example.domain.RecipeSection
 import com.example.viewmodel.PricedQuote
@@ -415,6 +416,68 @@ class PrecificaAiService {
             modelName = FALLBACK_MODEL,
             generationConfig = buildTextConfig(ThinkingLevel.MINIMAL, maxTokens = 2048),
             systemInstruction = quoteSystemInstruction
+        )
+    }
+
+    private val nutritionSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "isLiquid" to Schema.boolean(description = "true para bebidas/líquidos (usa ml), false para sólidos/semissólidos (usa g)"),
+                "servingSize" to Schema.double(description = "Porção recomendada pela IN 75/2020 Anexo V em g ou ml (ex: 60 para fatia de bolo, 20 para brigadeiro/doce, 40 para brownie, 100 para pudim/sobremesa)"),
+                "servingsPerPackage" to Schema.double(description = "Número aproximado de porções no lote/embalagem"),
+                "householdMeasure" to Schema.string(description = "Medida caseira curta em português (ex: '1 fatia', '1 unidade', '2 col. sopa', '1 pote')"),
+                "energyKcal100" to Schema.double(description = "Valor energético por 100 g ou 100 ml em kcal"),
+                "carbsG100" to Schema.double(description = "Carboidratos totais por 100 g/ml em gramas"),
+                "totalSugarsG100" to Schema.double(description = "Açúcares totais por 100 g/ml em gramas (incluindo naturais do leite/frutas e adicionados)"),
+                "addedSugarsG100" to Schema.double(description = "Açúcares adicionados por 100 g/ml em gramas (açúcar refinado, cristal, mascavo, mel, glicose, leite condensado, chocolate doce)"),
+                "proteinsG100" to Schema.double(description = "Proteínas por 100 g/ml em gramas"),
+                "totalFatsG100" to Schema.double(description = "Gorduras totais por 100 g/ml em gramas"),
+                "saturatedFatsG100" to Schema.double(description = "Gorduras saturadas por 100 g/ml em gramas"),
+                "transFatsG100" to Schema.double(description = "Gorduras trans por 100 g/ml em gramas"),
+                "fiberG100" to Schema.double(description = "Fibras alimentares por 100 g/ml em gramas"),
+                "sodiumMg100" to Schema.double(description = "Sódio por 100 g/ml em miligramas"),
+                "ingredientsList" to Schema.string(description = "Lista de ingredientes em ordem decrescente de quantidade, separada por vírgulas, em português"),
+                "allergensText" to Schema.string(description = "Declaração obrigatória ANVISA RDC 26/2015, ex: 'ALÉRGICOS: CONTÉM LEITE, OVOS E DERIVADOS DE TRIGO.'"),
+                "containsGluten" to Schema.boolean(description = "true se contém trigo, centeio, cevada, aveia ou derivados"),
+                "containsLactose" to Schema.boolean(description = "true se contém leite ou derivados com lactose"),
+                "storageNote" to Schema.string(description = "Recomendação curta de conservação (máx. 55 caracteres, ex: 'Manter refrigerado (2°C a 8°C)')")
+            )
+        )
+    }
+
+    private val nutritionSystemInstruction by lazy {
+        content {
+            text(
+                """
+                Você é um nutricionista especialista em rotulagem nutricional brasileira conforme ANVISA RDC nº 429/2020, IN nº 75/2020 e RDC nº 26/2015 (alergênicos).
+                Calcule a tabela nutricional estimada com base nas tabelas brasileiras TACO/TBCA e valores médios de ingredientes de confeitaria no Brasil.
+                Regras importantes:
+                1. Considere perda realista de umidade no cozimento/forno quando aplicável (ex: massa de bolo perde ~10-15% de água; brigadeiro de panela concentra um pouco mais).
+                2. Informe TODOS os nutrientes por 100 g (ou 100 ml se líquido).
+                3. Lembre-se que açúcares adicionados <= açúcares totais <= carboidratos; gordura saturada + trans <= gordura total.
+                4. Para ovos sem peso informado, considere ~50g por ovo inteiro.
+                5. Ignore itens de embalagem (caixas, fitas, colheres, toppers, forminhas de papel) no cálculo nutricional e na lista de ingredientes.
+                6. Liste os ingredientes alimentícios em ordem decrescente de proporção em peso.
+                7. Na declaração de alergênicos, comece com "ALÉRGICOS: " em maiúsculas e cite os alergênicos presentes (LEITE, OVOS, TRIGO, SOJA, AMENDOIM, AVELÃ, CASTANHAS, NOZES, AMÊNDOA, etc.). Se não houver nenhum, retorne string vazia.
+                8. Retorne valores realistas e consistentes (energia aproximada = 4*carboidratos + 4*proteínas + 9*gorduras totais).
+                """.trimIndent()
+            )
+        }
+    }
+
+    private val primaryNutritionModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = buildJsonConfig(nutritionSchema, ThinkingLevel.LOW, maxTokens = 4096),
+            systemInstruction = nutritionSystemInstruction
+        )
+    }
+
+    private val fallbackNutritionModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = buildJsonConfig(nutritionSchema, ThinkingLevel.MINIMAL, maxTokens = 4096),
+            systemInstruction = nutritionSystemInstruction
         )
     }
 
@@ -1008,5 +1071,99 @@ class PrecificaAiService {
                 }
             }
         }
+    }
+
+    suspend fun calculateNutritionLabel(
+        pricedRecipe: PricedRecipe,
+        allRecipes: List<PricedRecipe>
+    ): NutritionLabelData {
+        val recipeById = allRecipes.associateBy { it.recipe.id }
+        val r = pricedRecipe.recipe
+        val b = pricedRecipe.breakdown
+
+        val ingredientsSummary = buildString {
+            pricedRecipe.lines.forEach { line ->
+                val secLabel = line.section.label
+                if (line.isProduct && !line.subRecipeId.isNullOrBlank()) {
+                    val sub = recipeById[line.subRecipeId]
+                    val subNote = sub?.lines?.joinToString(", ") {
+                        "${it.name} ${PricingCalculator.formatQuantity(it.quantityUsed)} ${it.unitUsed.symbol}"
+                    }
+                    appendLine("- [$secLabel] Sub-receita '${line.name}': ${PricingCalculator.formatQuantity(line.quantityUsed)} ${line.unitUsed.symbol}" +
+                        if (!subNote.isNullOrBlank()) " (composta por: $subNote)" else "")
+                } else {
+                    appendLine("- [$secLabel] ${line.name}: ${PricingCalculator.formatQuantity(line.quantityUsed)} ${line.unitUsed.symbol}")
+                }
+            }
+        }
+
+        val prompt = buildString {
+            appendLine("Calcule a Tabela Nutricional brasileira (RDC 429/2020 e IN 75/2020) para o produto abaixo:")
+            appendLine("Produto: ${r.name}")
+            appendLine("Categoria: ${r.category}")
+            appendLine("Rendimento cadastrado: ${PricingCalculator.formatYieldDisplay(b.yieldQuantity, b.yieldUnit)}")
+            if (r.notes.isNotBlank()) {
+                appendLine("Observações/preparo: ${r.notes.take(400)}")
+            }
+            appendLine("Ingredientes da ficha técnica:")
+            append(ingredientsSummary.ifBlank { "- (nenhum ingrediente listado; estime apenas se impossível, caso contrário retorne zeros)" })
+            appendLine("Calcule por 100g (ou 100ml se for bebida/líquido) e sugira a porção oficial ANVISA, medida caseira, ingredientes em ordem decrescente, alergênicos, glúten, lactose e conservação.")
+        }
+
+        val jsonString = runWithFallback(primaryNutritionModel, fallbackNutritionModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+
+        if (jsonString.isBlank()) {
+            error("A IA retornou uma resposta vazia ao calcular a tabela nutricional.")
+        }
+
+        val obj = JSONObject(jsonString)
+        val isLiquid = obj.optBoolean("isLiquid", false)
+        val servingSize = obj.optDouble("servingSize", 60.0).let { if (it <= 0.0 || it.isNaN()) 60.0 else it }
+        val servingsPerPkg = obj.optDouble("servingsPerPackage", b.yieldQuantity.coerceAtLeast(1.0))
+            .let { if (it <= 0.0 || it.isNaN()) 1.0 else it }
+        val household = obj.optString("householdMeasure", "1 unidade").trim().ifBlank { "1 unidade" }
+
+        val totalFats = obj.optDouble("totalFatsG100", 0.0).coerceAtLeast(0.0).takeIf { !it.isNaN() } ?: 0.0
+        val satFats = (obj.optDouble("saturatedFatsG100", 0.0).coerceAtLeast(0.0).takeIf { !it.isNaN() } ?: 0.0)
+            .coerceAtMost(totalFats.coerceAtLeast(0.0))
+        val transFats = (obj.optDouble("transFatsG100", 0.0).coerceAtLeast(0.0).takeIf { !it.isNaN() } ?: 0.0)
+            .coerceAtMost((totalFats - satFats).coerceAtLeast(0.0))
+        val carbs = obj.optDouble("carbsG100", 0.0).coerceAtLeast(0.0).takeIf { !it.isNaN() } ?: 0.0
+        val totalSugars = (obj.optDouble("totalSugarsG100", 0.0).coerceAtLeast(0.0).takeIf { !it.isNaN() } ?: 0.0)
+            .coerceAtMost(carbs.coerceAtLeast(0.0))
+        val addedSugars = (obj.optDouble("addedSugarsG100", 0.0).coerceAtLeast(0.0).takeIf { !it.isNaN() } ?: 0.0)
+            .coerceAtMost(totalSugars.coerceAtLeast(0.0))
+
+        return NutritionLabelData(
+            productName = r.name,
+            isLiquid = isLiquid,
+            servingsPerPackage = servingsPerPkg,
+            servingSize = servingSize,
+            householdMeasure = household,
+            energyKcal100 = obj.optDouble("energyKcal100", 0.0).coerceAtLeast(0.0).takeIf { !it.isNaN() } ?: 0.0,
+            carbsG100 = carbs,
+            totalSugarsG100 = totalSugars,
+            addedSugarsG100 = addedSugars,
+            proteinsG100 = obj.optDouble("proteinsG100", 0.0).coerceAtLeast(0.0).takeIf { !it.isNaN() } ?: 0.0,
+            totalFatsG100 = totalFats,
+            saturatedFatsG100 = satFats,
+            transFatsG100 = transFats,
+            fiberG100 = obj.optDouble("fiberG100", 0.0).coerceAtLeast(0.0).takeIf { !it.isNaN() } ?: 0.0,
+            sodiumMg100 = obj.optDouble("sodiumMg100", 0.0).coerceAtLeast(0.0).takeIf { !it.isNaN() } ?: 0.0,
+            ingredientsList = obj.optString("ingredientsList", "").trim(),
+            allergensText = obj.optString("allergensText", "").trim(),
+            containsGluten = obj.optBoolean("containsGluten", false),
+            containsLactose = obj.optBoolean("containsLactose", false),
+            storageNote = obj.optString("storageNote", "Manter em local fresco e seco")
+                .trim()
+                .ifBlank { "Manter em local fresco e seco" }
+                .take(70)
+        )
     }
 }

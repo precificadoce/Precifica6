@@ -16,7 +16,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.example.domain.AnvisaNutritionRules
 import com.example.domain.GasUsageMode
+import com.example.domain.NutritionLabelData
 import com.example.domain.PricingCalculator
 import com.example.domain.RecipeSection
 import com.example.viewmodel.PricedQuote
@@ -790,6 +792,370 @@ object MediaAndPrintHelper {
         """.trimIndent()
 
         launchWebPrint(context, "Lista_Compras_Estoque", html)
+    }
+
+    /**
+     * Gera e imprime etiqueta(s) quadrada(s) exatamente em 6cm x 6cm (60mm x 60mm)
+     * seguindo o padrão brasileiro ANVISA RDC nº 429/2020 e IN nº 75/2020,
+     * com lupa frontal "ALTO EM", ingredientes, alergênicos, glúten/lactose, fabricação e validade.
+     */
+    fun printNutritionLabel6x6(
+        context: Context,
+        data: NutritionLabelData,
+        businessName: String,
+        copiesCount: Int = 1
+    ) {
+        val safeCopies = copiesCount.coerceIn(1, 24)
+        val unit = data.unitSymbol
+        val portionsText = AnvisaNutritionRules.formatServings(data.servingsPerPackage)
+        val portionSizeText = AnvisaNutritionRules.formatGrams(data.servingSize)
+
+        val warnings = data.frontOfPackWarnings
+        val lupaHtml = if (warnings.isNotEmpty()) {
+            val pills = warnings.joinToString("") { label ->
+                "<span class='lupa-pill'>${escapeHtml(label)}</span>"
+            }
+            """
+            <div class="lupa-box">
+              <div class="lupa-left">
+                <svg viewBox="0 0 24 24" width="11" height="11" style="display:block;">
+                  <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="#000" stroke-width="2.4"/>
+                  <line x1="15.3" y1="15.3" x2="21.5" y2="21.5" stroke="#000" stroke-width="2.8" stroke-linecap="round"/>
+                </svg>
+                <div class="lupa-alto">ALTO EM</div>
+              </div>
+              <div class="lupa-pills">$pills</div>
+            </div>
+            """.trimIndent()
+        } else ""
+
+        val glutenText = if (data.containsGluten) "CONTÉM GLÚTEN." else "NÃO CONTÉM GLÚTEN."
+        val lactoseText = if (data.containsLactose) " CONTÉM LACTOSE." else ""
+        val allergensLine = data.allergensText.trim().takeIf { it.isNotBlank() }?.let {
+            "<b>${escapeHtml(it)}</b> "
+        }.orEmpty()
+        val ingredientsLine = data.ingredientsList.trim().takeIf { it.isNotBlank() }?.let {
+            "<b>Ingr.:</b> ${escapeHtml(it)}."
+        }.orEmpty()
+        val batchPart = data.batchCode.trim().takeIf { it.isNotBlank() }?.let {
+            " &nbsp;|&nbsp; Lote: <b>${escapeHtml(it)}</b>"
+        }.orEmpty()
+        val bizPart = businessName.trim().takeIf { it.isNotBlank() }?.let {
+            "<span class='biz'>${escapeHtml(it)}</span>"
+        }.orEmpty()
+        val storageLine = data.storageNote.trim().takeIf { it.isNotBlank() }?.let {
+            "<div class='storage'>${escapeHtml(it)}</div>"
+        }.orEmpty()
+
+        val labelCardHtml = """
+            <div class="label-6x6">
+              <div class="top-row">
+                <div class="prod-name">${escapeHtml(data.productName)}</div>
+                $bizPart
+              </div>
+              $lupaHtml
+              <table class="nut-table">
+                <thead>
+                  <tr>
+                    <th colspan="4" class="nut-title">INFORMAÇÃO NUTRICIONAL</th>
+                  </tr>
+                  <tr>
+                    <th colspan="4" class="nut-sub">
+                      Porções por emb.: <b>$portionsText</b> &nbsp;•&nbsp; Porção: <b>$portionSizeText $unit</b> (${escapeHtml(data.householdMeasure)})
+                    </th>
+                  </tr>
+                  <tr class="col-head">
+                    <th class="left"></th>
+                    <th>100 $unit</th>
+                    <th>$portionSizeText $unit</th>
+                    <th>%VD*</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="left">Valor energético (kcal)</td>
+                    <td>${AnvisaNutritionRules.formatEnergy(data.energyKcal100)}</td>
+                    <td>${AnvisaNutritionRules.formatEnergy(data.energyKcalPortion)}</td>
+                    <td>${data.vdEnergyPercent()}</td>
+                  </tr>
+                  <tr>
+                    <td class="left">Carboidratos (g)</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.carbsG100)}</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.carbsGPortion)}</td>
+                    <td>${data.vdCarbsPercent()}</td>
+                  </tr>
+                  <tr>
+                    <td class="left indent">Açúcares totais (g)</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.totalSugarsG100)}</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.totalSugarsGPortion)}</td>
+                    <td></td>
+                  </tr>
+                  <tr>
+                    <td class="left indent2">Açúcares adicionados (g)</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.addedSugarsG100)}</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.addedSugarsGPortion)}</td>
+                    <td>${data.vdAddedSugarsPercent()}</td>
+                  </tr>
+                  <tr>
+                    <td class="left">Proteínas (g)</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.proteinsG100)}</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.proteinsGPortion)}</td>
+                    <td>${data.vdProteinsPercent()}</td>
+                  </tr>
+                  <tr>
+                    <td class="left">Gorduras totais (g)</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.totalFatsG100)}</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.totalFatsGPortion)}</td>
+                    <td>${data.vdTotalFatsPercent()}</td>
+                  </tr>
+                  <tr>
+                    <td class="left indent">Gorduras saturadas (g)</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.saturatedFatsG100)}</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.saturatedFatsGPortion)}</td>
+                    <td>${data.vdSaturatedFatsPercent()}</td>
+                  </tr>
+                  <tr>
+                    <td class="left indent">Gorduras trans (g)</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.transFatsG100)}</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.transFatsGPortion)}</td>
+                    <td>${data.vdTransFatsPercent()}</td>
+                  </tr>
+                  <tr>
+                    <td class="left">Fibras alimentares (g)</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.fiberG100)}</td>
+                    <td>${AnvisaNutritionRules.formatGrams(data.fiberGPortion)}</td>
+                    <td>${data.vdFiberPercent()}</td>
+                  </tr>
+                  <tr>
+                    <td class="left">Sódio (mg)</td>
+                    <td>${AnvisaNutritionRules.formatMg(data.sodiumMg100)}</td>
+                    <td>${AnvisaNutritionRules.formatMg(data.sodiumMgPortion)}</td>
+                    <td>${data.vdSodiumPercent()}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="footnote">*Percentual de valores diários fornecidos pela porção.</div>
+              <div class="details">
+                <div class="ing-line">$ingredientsLine</div>
+                <div class="alg-line">$allergensLine<b>$glutenText$lactoseText</b></div>
+              </div>
+              <div class="dates-bar">
+                <span>Fab.: <b>${escapeHtml(data.manufactureDate)}</b></span>
+                <span class="val">VAL.: <b>${escapeHtml(data.expirationDate)}</b></span>
+                $batchPart
+              </div>
+              $storageLine
+            </div>
+        """.trimIndent()
+
+        val cardsRepeated = (1..safeCopies).joinToString("\n") { labelCardHtml }
+        val html = """
+            <!DOCTYPE html>
+            <html lang="pt-BR">
+            <head>
+              <meta charset="UTF-8" />
+              <style>
+                @page { size: A4; margin: 8mm; }
+                * { box-sizing: border-box; }
+                body {
+                  margin: 0;
+                  padding: 0;
+                  font-family: Arial, Helvetica, sans-serif;
+                  background: #fff;
+                  color: #000;
+                }
+                .sheet-hint {
+                  font-size: 8.5pt;
+                  color: #555;
+                  margin-bottom: 4mm;
+                  font-family: sans-serif;
+                }
+                @media print {
+                  .sheet-hint { display: none; }
+                }
+                .grid {
+                  display: flex;
+                  flex-wrap: wrap;
+                  gap: 3mm;
+                  align-content: flex-start;
+                }
+                .label-6x6 {
+                  width: 60mm;
+                  height: 60mm;
+                  padding: 1.6mm;
+                  border: 0.35mm dashed #888;
+                  background: #fff;
+                  color: #000;
+                  display: flex;
+                  flex-direction: column;
+                  justify-content: space-between;
+                  overflow: hidden;
+                  page-break-inside: avoid;
+                  break-inside: avoid;
+                }
+                .top-row {
+                  display: flex;
+                  justify-content: space-between;
+                  align-items: baseline;
+                  gap: 1.5mm;
+                  margin-bottom: 0.7mm;
+                }
+                .prod-name {
+                  font-size: 6.2pt;
+                  font-weight: 800;
+                  text-transform: uppercase;
+                  line-height: 1.05;
+                  white-space: nowrap;
+                  overflow: hidden;
+                  text-overflow: ellipsis;
+                  flex: 1;
+                }
+                .biz {
+                  font-size: 4.5pt;
+                  font-weight: 600;
+                  white-space: nowrap;
+                  color: #000;
+                }
+                .lupa-box {
+                  display: flex;
+                  align-items: center;
+                  gap: 1.2mm;
+                  border: 0.3mm solid #000;
+                  border-radius: 0.8mm;
+                  padding: 0.5mm 1mm;
+                  margin-bottom: 0.7mm;
+                  background: #fff;
+                }
+                .lupa-left {
+                  display: flex;
+                  align-items: center;
+                  gap: 0.6mm;
+                  flex-shrink: 0;
+                }
+                .lupa-alto {
+                  font-size: 4.4pt;
+                  font-weight: 900;
+                  line-height: 1;
+                  white-space: nowrap;
+                }
+                .lupa-pills {
+                  display: flex;
+                  flex-wrap: wrap;
+                  gap: 0.6mm;
+                  flex: 1;
+                }
+                .lupa-pill {
+                  background: #000;
+                  color: #fff;
+                  font-size: 3.7pt;
+                  font-weight: 800;
+                  padding: 0.25mm 0.8mm;
+                  border-radius: 0.4mm;
+                  line-height: 1.1;
+                  white-space: nowrap;
+                }
+                .nut-table {
+                  width: 100%;
+                  border-collapse: collapse;
+                  border: 0.35mm solid #000;
+                  font-size: 4.5pt;
+                  line-height: 1.08;
+                }
+                .nut-table th, .nut-table td {
+                  border: 0.18mm solid #000;
+                  padding: 0.38mm 0.7mm;
+                  text-align: center;
+                  color: #000;
+                }
+                .nut-table th.nut-title {
+                  font-size: 5.8pt;
+                  font-weight: 900;
+                  letter-spacing: 0.1mm;
+                  text-align: left;
+                  padding: 0.45mm 0.8mm;
+                  border-bottom: 0.35mm solid #000;
+                }
+                .nut-table th.nut-sub {
+                  font-size: 4.1pt;
+                  font-weight: 400;
+                  text-align: left;
+                  padding: 0.35mm 0.8mm;
+                  border-bottom: 0.3mm solid #000;
+                  line-height: 1.12;
+                }
+                .nut-table tr.col-head th {
+                  font-weight: 700;
+                  font-size: 4.1pt;
+                  border-bottom: 0.3mm solid #000;
+                }
+                .nut-table .left {
+                  text-align: left;
+                  white-space: nowrap;
+                }
+                .nut-table .indent { padding-left: 1.6mm; }
+                .nut-table .indent2 { padding-left: 2.6mm; }
+                .footnote {
+                  font-size: 3.55pt;
+                  line-height: 1.05;
+                  margin-top: 0.45mm;
+                  color: #000;
+                }
+                .details {
+                  font-size: 3.7pt;
+                  line-height: 1.12;
+                  margin-top: 0.6mm;
+                  color: #000;
+                }
+                .ing-line {
+                  display: -webkit-box;
+                  -webkit-line-clamp: 3;
+                  -webkit-box-orient: vertical;
+                  overflow: hidden;
+                }
+                .alg-line {
+                  margin-top: 0.35mm;
+                  display: -webkit-box;
+                  -webkit-line-clamp: 2;
+                  -webkit-box-orient: vertical;
+                  overflow: hidden;
+                }
+                .dates-bar {
+                  margin-top: 0.5mm;
+                  border-top: 0.3mm solid #000;
+                  padding-top: 0.5mm;
+                  font-size: 4.6pt;
+                  display: flex;
+                  justify-content: space-between;
+                  align-items: center;
+                  white-space: nowrap;
+                }
+                .dates-bar .val {
+                  font-size: 5pt;
+                }
+                .storage {
+                  font-size: 3.5pt;
+                  line-height: 1.05;
+                  text-align: center;
+                  margin-top: 0.2mm;
+                  white-space: nowrap;
+                  overflow: hidden;
+                  text-overflow: ellipsis;
+                }
+              </style>
+            </head>
+            <body>
+              <div class="sheet-hint">
+                Etiquetas ANVISA 6cm × 6cm — Imprima em escala <b>100% (tamanho real)</b> e recorte nas linhas pontilhadas.
+              </div>
+              <div class="grid">
+                $cardsRepeated
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val safeName = data.productName.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(30)
+        launchWebPrint(context, "Etiqueta_Nutricional_6x6_$safeName", html)
     }
 
     private fun escapeHtml(text: String): String {

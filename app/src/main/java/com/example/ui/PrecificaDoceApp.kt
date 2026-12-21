@@ -61,6 +61,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.ui.components.NutritionLabelDialog
 import com.example.ui.components.PricingAdvisorDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FinanceScreen
@@ -72,6 +73,7 @@ import com.example.ui.screens.RecipeEditorScreen
 import com.example.ui.screens.RecipesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.viewmodel.PrecificaViewModel
+import com.example.viewmodel.PricedRecipe
 
 object NavRoutes {
     const val HOME = "home"
@@ -123,12 +125,14 @@ fun PrecificaDoceApp(
     val recipeAiState by viewModel.recipeAiState.collectAsStateWithLifecycle()
     val advisorState by viewModel.advisorState.collectAsStateWithLifecycle()
     val quoteWhatsAppState by viewModel.quoteWhatsAppState.collectAsStateWithLifecycle()
+    val nutritionLabelState by viewModel.nutritionLabelState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var openIngredientDialogTrigger by remember { mutableIntStateOf(0) }
     var openQuoteDialogTrigger by remember { mutableIntStateOf(0) }
     var openFinanceDialogTrigger by remember { mutableIntStateOf(0) }
     var showAdvisorDialog by remember { mutableStateOf(false) }
     var pendingAdvisorPrompt by remember { mutableStateOf<String?>(null) }
+    var nutritionTargetRecipe by remember { mutableStateOf<PricedRecipe?>(null) }
 
     LaunchedEffect(feedback) {
         feedback?.let { msg ->
@@ -364,6 +368,7 @@ fun PrecificaDoceApp(
                                     pendingAdvisorPrompt = prompt
                                     showAdvisorDialog = true
                                 },
+                                onOpenNutritionLabel = { nutritionTargetRecipe = it },
                                 onLoadStarterCatalog = { viewModel.loadStarterCatalog() },
                                 onAddCategory = { viewModel.addProductCategory(it) },
                                 onRenameCategory = { oldName, newName -> viewModel.renameProductCategory(oldName, newName) },
@@ -559,7 +564,8 @@ fun PrecificaDoceApp(
                                 onOpenAiAdvisor = { prompt ->
                                     pendingAdvisorPrompt = prompt
                                     showAdvisorDialog = true
-                                }
+                                },
+                                onOpenNutritionLabel = { nutritionTargetRecipe = it }
                             )
                         }
 
@@ -647,6 +653,19 @@ fun PrecificaDoceApp(
             onDismiss = {
                 showAdvisorDialog = false
                 pendingAdvisorPrompt = null
+            }
+        )
+    }
+
+    nutritionTargetRecipe?.let { target ->
+        NutritionLabelDialog(
+            pricedRecipe = target,
+            businessName = uiState.settings.businessName,
+            state = nutritionLabelState,
+            onGenerate = { viewModel.generateNutritionLabel(it) },
+            onDismiss = {
+                viewModel.resetNutritionLabel()
+                nutritionTargetRecipe = null
             }
         )
     }

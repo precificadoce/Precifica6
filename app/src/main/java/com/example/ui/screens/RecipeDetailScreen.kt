@@ -21,10 +21,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,6 +74,7 @@ fun RecipeDetailScreen(
     onDelete: (String) -> Unit,
     onCreateQuoteFromProduct: (String, CloudQuoteItem) -> Unit,
     onOpenAiAdvisor: (String) -> Unit = {},
+    onOpenNutritionLabel: (PricedRecipe) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -238,24 +241,37 @@ fun RecipeDetailScreen(
                 }
             }
 
-            // Print Ficha button
+            // Print Ficha & Nutrition Label buttons
             item {
-                OutlinedButton(
-                    onClick = {
-                        MediaAndPrintHelper.printProductSheet(
-                            context = context,
-                            priced = pricedRecipe,
-                            businessName = settings.businessName
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("print_sheet_button")
-                ) {
-                    Icon(Icons.Default.Print, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Imprimir Ficha / Salvar PDF")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            MediaAndPrintHelper.printProductSheet(
+                                context = context,
+                                priced = pricedRecipe,
+                                businessName = settings.businessName
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("print_sheet_button")
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Imprimir Ficha / Salvar PDF")
+                    }
+                    FilledTonalButton(
+                        onClick = { onOpenNutritionLabel(pricedRecipe) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("open_nutrition_label_button")
+                    ) {
+                        Icon(Icons.Default.TableChart, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Tabela Nutricional (6×6 cm)")
+                    }
                 }
             }
 
