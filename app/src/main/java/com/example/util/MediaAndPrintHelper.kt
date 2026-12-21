@@ -19,6 +19,7 @@ import androidx.core.content.FileProvider
 import com.example.domain.AnvisaNutritionRules
 import com.example.domain.GasUsageMode
 import com.example.domain.NutritionLabelData
+import com.example.domain.NutritionLabelSize
 import com.example.domain.PricingCalculator
 import com.example.domain.RecipeSection
 import com.example.viewmodel.PricedQuote
@@ -794,17 +795,163 @@ object MediaAndPrintHelper {
         launchWebPrint(context, "Lista_Compras_Estoque", html)
     }
 
+    private data class LabelPrintMetrics(
+        val paddingMm: String,
+        val prodNamePt: String,
+        val bizPt: String,
+        val topGapMm: String,
+        val lupaIconPx: Int,
+        val lupaAltoPt: String,
+        val lupaPillPt: String,
+        val lupaPad: String,
+        val lupaMarginBottomMm: String,
+        val tablePt: String,
+        val tableLineHeight: String,
+        val tableTitlePt: String,
+        val tableSubPt: String,
+        val colHeadPt: String,
+        val cellPad: String,
+        val titlePad: String,
+        val subPad: String,
+        val footnotePt: String,
+        val detailsPt: String,
+        val detailsLineHeight: String,
+        val ingClamp: Int,
+        val algClamp: Int,
+        val datesPt: String,
+        val valPt: String,
+        val datesPadTopMm: String,
+        val storagePt: String
+    )
+
+    private fun metricsForLabelSize(size: NutritionLabelSize): LabelPrintMetrics = when (size) {
+        NutritionLabelSize.SIZE_6X6 -> LabelPrintMetrics(
+            paddingMm = "1.6mm",
+            prodNamePt = "6.2pt",
+            bizPt = "4.5pt",
+            topGapMm = "0.7mm",
+            lupaIconPx = 11,
+            lupaAltoPt = "4.4pt",
+            lupaPillPt = "3.7pt",
+            lupaPad = "0.5mm 1mm",
+            lupaMarginBottomMm = "0.7mm",
+            tablePt = "4.5pt",
+            tableLineHeight = "1.08",
+            tableTitlePt = "5.8pt",
+            tableSubPt = "4.1pt",
+            colHeadPt = "4.1pt",
+            cellPad = "0.38mm 0.7mm",
+            titlePad = "0.45mm 0.8mm",
+            subPad = "0.35mm 0.8mm",
+            footnotePt = "3.55pt",
+            detailsPt = "3.7pt",
+            detailsLineHeight = "1.12",
+            ingClamp = 3,
+            algClamp = 2,
+            datesPt = "4.6pt",
+            valPt = "5pt",
+            datesPadTopMm = "0.5mm",
+            storagePt = "3.5pt"
+        )
+        NutritionLabelSize.SIZE_6X8 -> LabelPrintMetrics(
+            paddingMm = "2.2mm",
+            prodNamePt = "7pt",
+            bizPt = "5pt",
+            topGapMm = "1mm",
+            lupaIconPx = 13,
+            lupaAltoPt = "4.9pt",
+            lupaPillPt = "4pt",
+            lupaPad = "0.7mm 1.2mm",
+            lupaMarginBottomMm = "1mm",
+            tablePt = "5pt",
+            tableLineHeight = "1.16",
+            tableTitlePt = "6.4pt",
+            tableSubPt = "4.5pt",
+            colHeadPt = "4.5pt",
+            cellPad = "0.72mm 0.8mm",
+            titlePad = "0.7mm 0.9mm",
+            subPad = "0.55mm 0.9mm",
+            footnotePt = "4pt",
+            detailsPt = "4.35pt",
+            detailsLineHeight = "1.2",
+            ingClamp = 5,
+            algClamp = 3,
+            datesPt = "5.1pt",
+            valPt = "5.7pt",
+            datesPadTopMm = "0.8mm",
+            storagePt = "4pt"
+        )
+        NutritionLabelSize.SIZE_6X10 -> LabelPrintMetrics(
+            paddingMm = "2.5mm",
+            prodNamePt = "7.5pt",
+            bizPt = "5.4pt",
+            topGapMm = "1.3mm",
+            lupaIconPx = 15,
+            lupaAltoPt = "5.2pt",
+            lupaPillPt = "4.2pt",
+            lupaPad = "0.9mm 1.3mm",
+            lupaMarginBottomMm = "1.2mm",
+            tablePt = "5.2pt",
+            tableLineHeight = "1.22",
+            tableTitlePt = "6.8pt",
+            tableSubPt = "4.8pt",
+            colHeadPt = "4.7pt",
+            cellPad = "1.15mm 0.85mm",
+            titlePad = "0.95mm 1mm",
+            subPad = "0.75mm 1mm",
+            footnotePt = "4.3pt",
+            detailsPt = "4.9pt",
+            detailsLineHeight = "1.26",
+            ingClamp = 7,
+            algClamp = 4,
+            datesPt = "5.4pt",
+            valPt = "6.2pt",
+            datesPadTopMm = "1.1mm",
+            storagePt = "4.5pt"
+        )
+        NutritionLabelSize.SIZE_8X8 -> LabelPrintMetrics(
+            paddingMm = "2.6mm",
+            prodNamePt = "8.4pt",
+            bizPt = "5.9pt",
+            topGapMm = "1.1mm",
+            lupaIconPx = 15,
+            lupaAltoPt = "5.6pt",
+            lupaPillPt = "4.8pt",
+            lupaPad = "0.8mm 1.4mm",
+            lupaMarginBottomMm = "1.1mm",
+            tablePt = "6pt",
+            tableLineHeight = "1.15",
+            tableTitlePt = "7.8pt",
+            tableSubPt = "5.4pt",
+            colHeadPt = "5.3pt",
+            cellPad = "0.62mm 1.1mm",
+            titlePad = "0.7mm 1.1mm",
+            subPad = "0.55mm 1.1mm",
+            footnotePt = "4.7pt",
+            detailsPt = "5.1pt",
+            detailsLineHeight = "1.2",
+            ingClamp = 4,
+            algClamp = 3,
+            datesPt = "6pt",
+            valPt = "6.6pt",
+            datesPadTopMm = "0.8mm",
+            storagePt = "4.7pt"
+        )
+    }
+
     /**
-     * Gera e imprime etiqueta(s) quadrada(s) exatamente em 6cm x 6cm (60mm x 60mm)
-     * seguindo o padrão brasileiro ANVISA RDC nº 429/2020 e IN nº 75/2020,
+     * Gera e imprime etiqueta(s) no tamanho escolhido (6x6, 6x8, 6x10 ou 8x8 cm)
+     * em fonte Helvetica, seguindo o padrão brasileiro ANVISA RDC nº 429/2020 e IN nº 75/2020,
      * com lupa frontal "ALTO EM", ingredientes, alergênicos, glúten/lactose, fabricação e validade.
      */
-    fun printNutritionLabel6x6(
+    fun printNutritionLabel(
         context: Context,
         data: NutritionLabelData,
         businessName: String,
+        labelSize: NutritionLabelSize = NutritionLabelSize.SIZE_6X6,
         copiesCount: Int = 1
     ) {
+        val m = metricsForLabelSize(labelSize)
         val safeCopies = copiesCount.coerceIn(1, 24)
         val unit = data.unitSymbol
         val portionsText = AnvisaNutritionRules.formatServings(data.servingsPerPackage)
@@ -818,7 +965,7 @@ object MediaAndPrintHelper {
             """
             <div class="lupa-box">
               <div class="lupa-left">
-                <svg viewBox="0 0 24 24" width="11" height="11" style="display:block;">
+                <svg viewBox="0 0 24 24" width="${m.lupaIconPx}" height="${m.lupaIconPx}" style="display:block;">
                   <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="#000" stroke-width="2.4"/>
                   <line x1="15.3" y1="15.3" x2="21.5" y2="21.5" stroke="#000" stroke-width="2.8" stroke-linecap="round"/>
                 </svg>
@@ -848,7 +995,7 @@ object MediaAndPrintHelper {
         }.orEmpty()
 
         val labelCardHtml = """
-            <div class="label-6x6">
+            <div class="label-card">
               <div class="top-row">
                 <div class="prod-name">${escapeHtml(data.productName)}</div>
                 $bizPart
@@ -956,11 +1103,14 @@ object MediaAndPrintHelper {
               <meta charset="UTF-8" />
               <style>
                 @page { size: A4; margin: 8mm; }
-                * { box-sizing: border-box; }
+                * {
+                  box-sizing: border-box;
+                  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+                }
                 body {
                   margin: 0;
                   padding: 0;
-                  font-family: Arial, Helvetica, sans-serif;
+                  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
                   background: #fff;
                   color: #000;
                 }
@@ -968,7 +1118,7 @@ object MediaAndPrintHelper {
                   font-size: 8.5pt;
                   color: #555;
                   margin-bottom: 4mm;
-                  font-family: sans-serif;
+                  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
                 }
                 @media print {
                   .sheet-hint { display: none; }
@@ -979,10 +1129,10 @@ object MediaAndPrintHelper {
                   gap: 3mm;
                   align-content: flex-start;
                 }
-                .label-6x6 {
-                  width: 60mm;
-                  height: 60mm;
-                  padding: 1.6mm;
+                .label-card {
+                  width: ${labelSize.widthMm}mm;
+                  height: ${labelSize.heightMm}mm;
+                  padding: ${m.paddingMm};
                   border: 0.35mm dashed #888;
                   background: #fff;
                   color: #000;
@@ -998,10 +1148,10 @@ object MediaAndPrintHelper {
                   justify-content: space-between;
                   align-items: baseline;
                   gap: 1.5mm;
-                  margin-bottom: 0.7mm;
+                  margin-bottom: ${m.topGapMm};
                 }
                 .prod-name {
-                  font-size: 6.2pt;
+                  font-size: ${m.prodNamePt};
                   font-weight: 800;
                   text-transform: uppercase;
                   line-height: 1.05;
@@ -1011,7 +1161,7 @@ object MediaAndPrintHelper {
                   flex: 1;
                 }
                 .biz {
-                  font-size: 4.5pt;
+                  font-size: ${m.bizPt};
                   font-weight: 600;
                   white-space: nowrap;
                   color: #000;
@@ -1022,8 +1172,8 @@ object MediaAndPrintHelper {
                   gap: 1.2mm;
                   border: 0.3mm solid #000;
                   border-radius: 0.8mm;
-                  padding: 0.5mm 1mm;
-                  margin-bottom: 0.7mm;
+                  padding: ${m.lupaPad};
+                  margin-bottom: ${m.lupaMarginBottomMm};
                   background: #fff;
                 }
                 .lupa-left {
@@ -1033,7 +1183,7 @@ object MediaAndPrintHelper {
                   flex-shrink: 0;
                 }
                 .lupa-alto {
-                  font-size: 4.4pt;
+                  font-size: ${m.lupaAltoPt};
                   font-weight: 900;
                   line-height: 1;
                   white-space: nowrap;
@@ -1047,9 +1197,9 @@ object MediaAndPrintHelper {
                 .lupa-pill {
                   background: #000;
                   color: #fff;
-                  font-size: 3.7pt;
+                  font-size: ${m.lupaPillPt};
                   font-weight: 800;
-                  padding: 0.25mm 0.8mm;
+                  padding: 0.28mm 0.85mm;
                   border-radius: 0.4mm;
                   line-height: 1.1;
                   white-space: nowrap;
@@ -1058,34 +1208,34 @@ object MediaAndPrintHelper {
                   width: 100%;
                   border-collapse: collapse;
                   border: 0.35mm solid #000;
-                  font-size: 4.5pt;
-                  line-height: 1.08;
+                  font-size: ${m.tablePt};
+                  line-height: ${m.tableLineHeight};
                 }
                 .nut-table th, .nut-table td {
                   border: 0.18mm solid #000;
-                  padding: 0.38mm 0.7mm;
+                  padding: ${m.cellPad};
                   text-align: center;
                   color: #000;
                 }
                 .nut-table th.nut-title {
-                  font-size: 5.8pt;
+                  font-size: ${m.tableTitlePt};
                   font-weight: 900;
-                  letter-spacing: 0.1mm;
+                  letter-spacing: 0.08mm;
                   text-align: left;
-                  padding: 0.45mm 0.8mm;
+                  padding: ${m.titlePad};
                   border-bottom: 0.35mm solid #000;
                 }
                 .nut-table th.nut-sub {
-                  font-size: 4.1pt;
+                  font-size: ${m.tableSubPt};
                   font-weight: 400;
                   text-align: left;
-                  padding: 0.35mm 0.8mm;
+                  padding: ${m.subPad};
                   border-bottom: 0.3mm solid #000;
-                  line-height: 1.12;
+                  line-height: 1.15;
                 }
                 .nut-table tr.col-head th {
                   font-weight: 700;
-                  font-size: 4.1pt;
+                  font-size: ${m.colHeadPt};
                   border-bottom: 0.3mm solid #000;
                 }
                 .nut-table .left {
@@ -1095,48 +1245,48 @@ object MediaAndPrintHelper {
                 .nut-table .indent { padding-left: 1.6mm; }
                 .nut-table .indent2 { padding-left: 2.6mm; }
                 .footnote {
-                  font-size: 3.55pt;
-                  line-height: 1.05;
-                  margin-top: 0.45mm;
+                  font-size: ${m.footnotePt};
+                  line-height: 1.08;
+                  margin-top: 0.5mm;
                   color: #000;
                 }
                 .details {
-                  font-size: 3.7pt;
-                  line-height: 1.12;
-                  margin-top: 0.6mm;
+                  font-size: ${m.detailsPt};
+                  line-height: ${m.detailsLineHeight};
+                  margin-top: 0.65mm;
                   color: #000;
                 }
                 .ing-line {
                   display: -webkit-box;
-                  -webkit-line-clamp: 3;
+                  -webkit-line-clamp: ${m.ingClamp};
                   -webkit-box-orient: vertical;
                   overflow: hidden;
                 }
                 .alg-line {
-                  margin-top: 0.35mm;
+                  margin-top: 0.4mm;
                   display: -webkit-box;
-                  -webkit-line-clamp: 2;
+                  -webkit-line-clamp: ${m.algClamp};
                   -webkit-box-orient: vertical;
                   overflow: hidden;
                 }
                 .dates-bar {
-                  margin-top: 0.5mm;
+                  margin-top: 0.55mm;
                   border-top: 0.3mm solid #000;
-                  padding-top: 0.5mm;
-                  font-size: 4.6pt;
+                  padding-top: ${m.datesPadTopMm};
+                  font-size: ${m.datesPt};
                   display: flex;
                   justify-content: space-between;
                   align-items: center;
                   white-space: nowrap;
                 }
                 .dates-bar .val {
-                  font-size: 5pt;
+                  font-size: ${m.valPt};
                 }
                 .storage {
-                  font-size: 3.5pt;
-                  line-height: 1.05;
+                  font-size: ${m.storagePt};
+                  line-height: 1.08;
                   text-align: center;
-                  margin-top: 0.2mm;
+                  margin-top: 0.25mm;
                   white-space: nowrap;
                   overflow: hidden;
                   text-overflow: ellipsis;
@@ -1145,7 +1295,7 @@ object MediaAndPrintHelper {
             </head>
             <body>
               <div class="sheet-hint">
-                Etiquetas ANVISA 6cm × 6cm — Imprima em escala <b>100% (tamanho real)</b> e recorte nas linhas pontilhadas.
+                Etiquetas ANVISA ${labelSize.displayLabel} (Helvetica) — até ${labelSize.perA4PageHint} por folha A4. Imprima em escala <b>100% (tamanho real)</b> e recorte nas linhas pontilhadas.
               </div>
               <div class="grid">
                 $cardsRepeated
@@ -1155,7 +1305,7 @@ object MediaAndPrintHelper {
         """.trimIndent()
 
         val safeName = data.productName.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(30)
-        launchWebPrint(context, "Etiqueta_Nutricional_6x6_$safeName", html)
+        launchWebPrint(context, "Etiqueta_Nutricional_${labelSize.fileTag}_$safeName", html)
     }
 
     private fun escapeHtml(text: String): String {

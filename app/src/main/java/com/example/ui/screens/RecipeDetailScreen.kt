@@ -270,7 +270,7 @@ fun RecipeDetailScreen(
                     ) {
                         Icon(Icons.Default.TableChart, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Tabela Nutricional (6×6 cm)")
+                        Text("Tabela Nutricional / Etiqueta")
                     }
                 }
             }

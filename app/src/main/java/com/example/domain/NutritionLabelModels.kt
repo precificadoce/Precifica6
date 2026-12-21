@@ -9,6 +9,23 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
+ * Tamanhos físicos disponíveis para impressão das etiquetas nutricionais ANVISA (em cm / mm).
+ */
+enum class NutritionLabelSize(
+    val widthMm: Int,
+    val heightMm: Int,
+    val shortLabel: String,
+    val displayLabel: String,
+    val fileTag: String,
+    val perA4PageHint: Int
+) {
+    SIZE_6X6(60, 60, "6×6", "6×6 cm", "6x6", 12),
+    SIZE_6X8(60, 80, "6×8", "6×8 cm", "6x8", 9),
+    SIZE_6X10(60, 100, "6×10", "6×10 cm", "6x10", 6),
+    SIZE_8X8(80, 80, "8×8", "8×8 cm", "8x8", 6)
+}
+
+/**
  * Regras oficiais ANVISA RDC nº 429/2020 e IN nº 75/2020 (rotulagem nutricional brasileira).
  * Todos os nutrientes são armazenados por 100 g (sólidos/semissólidos) ou 100 ml (líquidos),
  * permitindo recalcular automaticamente a coluna da porção e os %VD* ao editar o tamanho da porção.

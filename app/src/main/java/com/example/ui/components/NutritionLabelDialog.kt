@@ -80,6 +80,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.AnvisaNutritionRules
 import com.example.domain.NutritionLabelData
+import com.example.domain.NutritionLabelSize
 import com.example.util.MediaAndPrintHelper
 import com.example.viewmodel.NutritionLabelUiState
 import com.example.viewmodel.PricedRecipe
@@ -99,6 +100,7 @@ fun NutritionLabelDialog(
 ) {
     val context = LocalContext.current
     var draft by remember(pricedRecipe.recipe.id) { mutableStateOf<NutritionLabelData?>(null) }
+    var selectedSize by remember { mutableStateOf(NutritionLabelSize.SIZE_6X6) }
     var copiesCount by remember { mutableIntStateOf(4) }
     var showExpDatePicker by remember { mutableStateOf(false) }
     var showNutrientsEditor by remember { mutableStateOf(false) }
@@ -150,14 +152,14 @@ fun NutritionLabelDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Tabela Nutricional (6×6 cm)",
+                            text = "Tabela Nutricional (${selectedSize.displayLabel})",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Padrão ANVISA RDC 429/2020 • ${pricedRecipe.recipe.name}",
+                            text = "ANVISA RDC 429/2020 • Helvetica • ${pricedRecipe.recipe.name}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -252,6 +254,7 @@ fun NutritionLabelDialog(
                             AnvisaLabelPreviewCard(
                                 data = current,
                                 businessName = businessName,
+                                labelSize = selectedSize,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -340,13 +343,39 @@ fun NutritionLabelDialog(
                                     }
                                 }
 
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = "Tamanho da etiqueta (fonte Helvetica):",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        NutritionLabelSize.entries.forEach { size ->
+                                            FilterChip(
+                                                selected = selectedSize == size,
+                                                onClick = { selectedSize = size },
+                                                label = { Text(size.displayLabel, maxLines = 1) },
+                                                modifier = Modifier.testTag("nutrition_size_${size.fileTag}")
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Cabem até ${selectedSize.perA4PageHint} etiquetas por folha A4 (escala 100%).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Etiquetas 6×6 cm na folha:",
+                                        text = "Etiquetas ${selectedSize.displayLabel} na folha:",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Medium
                                     )
@@ -592,10 +621,11 @@ fun NutritionLabelDialog(
                         }
                         Button(
                             onClick = {
-                                MediaAndPrintHelper.printNutritionLabel6x6(
+                                MediaAndPrintHelper.printNutritionLabel(
                                     context = context,
                                     data = current,
                                     businessName = businessName,
+                                    labelSize = selectedSize,
                                     copiesCount = copiesCount
                                 )
                             },
@@ -606,7 +636,7 @@ fun NutritionLabelDialog(
                         ) {
                             Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Imprimir 6×6 cm ($copiesCount un.)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Imprimir ${selectedSize.shortLabel} ($copiesCount un.)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -689,19 +719,38 @@ private fun NumericDraftField(
 private fun AnvisaLabelPreviewCard(
     data: NutritionLabelData,
     businessName: String,
+    labelSize: NutritionLabelSize,
     modifier: Modifier = Modifier
 ) {
     val unit = data.unitSymbol
     val portionsText = AnvisaNutritionRules.formatServings(data.servingsPerPackage)
     val portionSizeText = AnvisaNutritionRules.formatGrams(data.servingSize)
     val warnings = data.frontOfPackWarnings
+    val verticalGap = when (labelSize) {
+        NutritionLabelSize.SIZE_6X6 -> 3.dp
+        NutritionLabelSize.SIZE_6X8 -> 5.dp
+        NutritionLabelSize.SIZE_6X10 -> 7.dp
+        NutritionLabelSize.SIZE_8X8 -> 5.dp
+    }
+    val ingMaxLines = when (labelSize) {
+        NutritionLabelSize.SIZE_6X6 -> 2
+        NutritionLabelSize.SIZE_6X8 -> 4
+        NutritionLabelSize.SIZE_6X10 -> 6
+        NutritionLabelSize.SIZE_8X8 -> 3
+    }
+    val cardPad = when (labelSize) {
+        NutritionLabelSize.SIZE_6X6 -> 8.dp
+        NutritionLabelSize.SIZE_6X8 -> 10.dp
+        NutritionLabelSize.SIZE_6X10 -> 12.dp
+        NutritionLabelSize.SIZE_8X8 -> 11.dp
+    }
 
     Column(
         modifier = modifier
             .background(Color.White, RoundedCornerShape(6.dp))
             .border(1.dp, Color.Black, RoundedCornerShape(6.dp))
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+            .padding(cardPad),
+        verticalArrangement = Arrangement.spacedBy(verticalGap)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -840,7 +889,7 @@ private fun AnvisaLabelPreviewCard(
                 fontSize = 7.sp,
                 color = Color.Black,
                 lineHeight = 9.sp,
-                maxLines = 2,
+                maxLines = ingMaxLines,
                 overflow = TextOverflow.Ellipsis
             )
         }
