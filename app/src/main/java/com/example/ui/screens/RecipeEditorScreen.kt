@@ -189,6 +189,19 @@ fun RecipeEditorScreen(
     var gasUsageMode by remember(templateKey) {
         mutableStateOf(GasUsageMode.fromCode(sourceTemplate?.recipe?.gasUsageMode))
     }
+    var useGas by remember(templateKey) {
+        val r = sourceTemplate?.recipe
+        val hasGas = if (r == null) {
+            false
+        } else {
+            when (GasUsageMode.fromCode(r.gasUsageMode)) {
+                GasUsageMode.OVEN_ONLY -> r.gasMinutes > 0
+                GasUsageMode.STOVE_ONLY -> r.stoveGasMinutes > 0
+                GasUsageMode.BOTH -> r.gasMinutes > 0 || r.stoveGasMinutes > 0
+            }
+        }
+        mutableStateOf(hasGas)
+    }
     var gasMinutesText by remember(templateKey) {
         mutableStateOf((sourceTemplate?.recipe?.gasMinutes ?: 0).toString())
     }
@@ -331,9 +344,9 @@ fun RecipeEditorScreen(
         cylinderType = selectedCylinder,
         mode = gasUsageMode,
         ovenTempCelsius = parsedOvenTemp,
-        ovenMinutes = parsedGasMinutes,
+        ovenMinutes = if (useGas) parsedGasMinutes else 0,
         baseOvenGramsPer30MinAt180 = baseGramsAt180,
-        stoveMinutes = parsedStoveMinutes,
+        stoveMinutes = if (useGas) parsedStoveMinutes else 0,
         stoveGramsPer30Min = parsedStoveGrams
     )
 
@@ -402,10 +415,10 @@ fun RecipeEditorScreen(
                                     yieldQuantity = parsedYield,
                                     yieldUnit = yieldUnit.trim().ifBlank { "un" },
                                     prepTimeMinutes = parsedMinutes,
-                                    gasMinutes = parsedGasMinutes,
+                                    gasMinutes = if (useGas) parsedGasMinutes else 0,
                                     ovenTempCelsius = parsedOvenTemp,
                                     gasUsageMode = gasUsageMode.code,
-                                    stoveGasMinutes = parsedStoveMinutes,
+                                    stoveGasMinutes = if (useGas) parsedStoveMinutes else 0,
                                     stoveGramsPer30Min = parsedStoveGrams,
                                     massaMultiplier = massaMultiplier,
                                     recheioMultiplier = recheioMultiplier,
@@ -883,6 +896,8 @@ fun RecipeEditorScreen(
             // Cooking gas: Forno (Massa) vs Fogão (Recheio e Cobertura)
             item {
                 GasCalculationEditorCard(
+                    useGas = useGas,
+                    onUseGasChange = { useGas = it },
                     selectedCylinder = selectedCylinder,
                     onCylinderChange = { selectedCylinder = it },
                     cylinderPriceText = cylinderPriceText,
@@ -1291,6 +1306,7 @@ fun RecipeEditorScreen(
                     yieldUnit = parsed.yieldUnit
                     prepMinutesText = parsed.prepTimeMinutes.toString()
                     gasUsageMode = parsed.gasUsageMode
+                    useGas = parsed.ovenMinutes > 0 || parsed.stoveMinutes > 0
                     gasMinutesText = parsed.ovenMinutes.toString()
                     ovenTempText = parsed.ovenTempCelsius.toString()
                     stoveMinutesText = parsed.stoveMinutes.toString()

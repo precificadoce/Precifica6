@@ -300,28 +300,35 @@ fun RecipeDetailScreen(
                                 amount = b.wasteCost
                             )
                         }
-                        when (b.gasUsageMode) {
-                            GasUsageMode.BOTH -> {
-                                BreakdownLine(
-                                    label = "Gás Forno (${b.ovenGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.ovenGasGrams)}g)",
-                                    amount = b.ovenGasCost
-                                )
-                                BreakdownLine(
-                                    label = "Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)",
-                                    amount = b.stoveGasCost
-                                )
-                            }
-                            GasUsageMode.STOVE_ONLY -> {
-                                BreakdownLine(
-                                    label = "Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)",
-                                    amount = b.gasCost
-                                )
-                            }
-                            GasUsageMode.OVEN_ONLY -> {
-                                BreakdownLine(
-                                    label = "Gás Forno (${b.totalGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)",
-                                    amount = b.gasCost
-                                )
+                        if (b.totalGasMinutes == 0 && b.gasCost <= 0.0) {
+                            BreakdownLine(
+                                label = "Gás (não utilizado)",
+                                amount = 0.0
+                            )
+                        } else {
+                            when (b.gasUsageMode) {
+                                GasUsageMode.BOTH -> {
+                                    BreakdownLine(
+                                        label = "Gás Forno (${b.ovenGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.ovenGasGrams)}g)",
+                                        amount = b.ovenGasCost
+                                    )
+                                    BreakdownLine(
+                                        label = "Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)",
+                                        amount = b.stoveGasCost
+                                    )
+                                }
+                                GasUsageMode.STOVE_ONLY -> {
+                                    BreakdownLine(
+                                        label = "Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)",
+                                        amount = b.gasCost
+                                    )
+                                }
+                                GasUsageMode.OVEN_ONLY -> {
+                                    BreakdownLine(
+                                        label = "Gás Forno (${b.totalGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)",
+                                        amount = b.gasCost
+                                    )
+                                }
                             }
                         }
                         BreakdownLine("Custos Indiretos (${PricingCalculator.formatPercent(recipe.overheadPercent)})", b.overheadCost)

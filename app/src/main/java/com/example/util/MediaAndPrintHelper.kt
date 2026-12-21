@@ -319,23 +319,31 @@ object MediaAndPrintHelper {
             """<tr><td>Perda / Desperdício (${PricingCalculator.formatPercent(b.wastePercent)})</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.wasteCost))}</td></tr>"""
         } else ""
 
-        val gasHeaderMeta = when (b.gasUsageMode) {
-            GasUsageMode.OVEN_ONLY -> "<strong>Gás (Forno):</strong> ${b.ovenGasMinutes} min (${b.ovenTempCelsius}°C, ~${PricingCalculator.formatQuantity(b.ovenGasGrams)}g)"
-            GasUsageMode.STOVE_ONLY -> "<strong>Gás (Fogão):</strong> ${b.stoveGasMinutes} min (~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)"
-            GasUsageMode.BOTH -> "<strong>Gás:</strong> Forno ${b.ovenGasMinutes}m (${b.ovenTempCelsius}°C) + Fogão ${b.stoveGasMinutes}m (~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)"
+        val gasHeaderMeta = if (b.totalGasMinutes == 0 && b.gasCost <= 0.0) {
+            "<strong>Gás:</strong> Não utilizado"
+        } else {
+            when (b.gasUsageMode) {
+                GasUsageMode.OVEN_ONLY -> "<strong>Gás (Forno):</strong> ${b.ovenGasMinutes} min (${b.ovenTempCelsius}°C, ~${PricingCalculator.formatQuantity(b.ovenGasGrams)}g)"
+                GasUsageMode.STOVE_ONLY -> "<strong>Gás (Fogão):</strong> ${b.stoveGasMinutes} min (~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)"
+                GasUsageMode.BOTH -> "<strong>Gás:</strong> Forno ${b.ovenGasMinutes}m (${b.ovenTempCelsius}°C) + Fogão ${b.stoveGasMinutes}m (~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)"
+            }
         }
 
-        val gasSummaryRows = when (b.gasUsageMode) {
-            GasUsageMode.BOTH -> """
-                <tr><td>Gás Forno (${b.ovenGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.ovenGasGrams)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.ovenGasCost))}</td></tr>
-                <tr><td>Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.stoveGasCost))}</td></tr>
-            """.trimIndent()
-            GasUsageMode.STOVE_ONLY -> """
-                <tr><td>Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.gasCost))}</td></tr>
-            """.trimIndent()
-            GasUsageMode.OVEN_ONLY -> """
-                <tr><td>Gás Forno (${b.totalGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.gasCost))}</td></tr>
-            """.trimIndent()
+        val gasSummaryRows = if (b.totalGasMinutes == 0 && b.gasCost <= 0.0) {
+            """<tr><td>Gás (não utilizado)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(0.0))}</td></tr>"""
+        } else {
+            when (b.gasUsageMode) {
+                GasUsageMode.BOTH -> """
+                    <tr><td>Gás Forno (${b.ovenGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.ovenGasGrams)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.ovenGasCost))}</td></tr>
+                    <tr><td>Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.stoveGasCost))}</td></tr>
+                """.trimIndent()
+                GasUsageMode.STOVE_ONLY -> """
+                    <tr><td>Gás Fogão (${b.stoveGasMinutes} min · ~${PricingCalculator.formatQuantity(b.stoveGasGrams)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.gasCost))}</td></tr>
+                """.trimIndent()
+                GasUsageMode.OVEN_ONLY -> """
+                    <tr><td>Gás Forno (${b.totalGasMinutes} min · ${b.ovenTempCelsius}°C · ~${PricingCalculator.formatQuantity(b.gasGramsConsumed)}g)</td><td class="r">${escapeHtml(PricingCalculator.formatBrl(b.gasCost))}</td></tr>
+                """.trimIndent()
+            }
         }
 
         val html = """

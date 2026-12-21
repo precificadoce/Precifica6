@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,6 +60,8 @@ val STOVE_CONSUMPTION_PRESETS = listOf(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GasCalculationEditorCard(
+    useGas: Boolean,
+    onUseGasChange: (Boolean) -> Unit,
     selectedCylinder: GasCylinderType,
     onCylinderChange: (GasCylinderType) -> Unit,
     cylinderPriceText: String,
@@ -110,29 +114,43 @@ fun GasCalculationEditorCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onUseGasChange(!useGas) }
             ) {
                 Icon(
                     imageVector = Icons.Default.LocalFireDepartment,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (useGas) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
                 )
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Consumo de Gás de Cozinha",
+                        text = "Usa Gás de Cozinha",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "Divida entre forno (massa) e fogão (recheio/cobertura)",
+                        text = if (useGas) {
+                            "Divida entre forno (massa) e fogão (recheio/cobertura)"
+                        } else {
+                            "Desmarcado • sem custo de gás neste produto"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Switch(
+                    checked = useGas,
+                    onCheckedChange = onUseGasChange,
+                    modifier = Modifier.testTag("use_gas_switch")
+                )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Tipo e valor do botijão", style = MaterialTheme.typography.labelLarge)
+            AnimatedVisibility(visible = useGas) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Tipo e valor do botijão", style = MaterialTheme.typography.labelLarge)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -408,6 +426,8 @@ fun GasCalculationEditorCard(
                             )
                         }
                     }
+                }
+            }
                 }
             }
         }
