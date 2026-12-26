@@ -488,6 +488,17 @@ fun PrecificaDoceApp(
                                         onSaved = onSaved
                                     )
                                 },
+                                onSaveEntriesBatch = { items, granularity, monthKey, entryDate, addToStock, stockSource, onCompleted ->
+                                    viewModel.saveReceiptExpensesBatch(
+                                        items = items,
+                                        granularity = granularity,
+                                        monthKey = monthKey,
+                                        entryDate = entryDate,
+                                        addToStock = addToStock,
+                                        stockSource = stockSource,
+                                        onCompleted = onCompleted
+                                    )
+                                },
                                 onDeleteEntry = { viewModel.deleteFinancialEntry(it) }
                             )
                         }

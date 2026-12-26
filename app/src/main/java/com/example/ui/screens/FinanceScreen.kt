@@ -76,6 +76,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -104,6 +105,7 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MoneyText
 import com.example.ui.components.VoiceCaptureButton
 import com.example.util.MediaAndPrintHelper
+import com.example.viewmodel.PrecificaViewModel
 import com.example.viewmodel.ReceiptScanUiState
 import java.io.File
 import java.util.Calendar
@@ -117,6 +119,78 @@ private enum class ExpenseCaptureMode(val label: String) {
     MANUAL("Manual"),
     PHOTO("Foto"),
     VOICE("Voz")
+}
+
+private data class GroupedScannedItem(
+    val item: ScannedReceiptIngredient,
+    val count: Int
+)
+
+private fun sanitizeScannedText(raw: String): String {
+    val trimmed = raw.trim()
+    return if (trimmed.equals("null", ignoreCase = true) || trimmed.equals("(null)", ignoreCase = true)) {
+        ""
+    } else {
+        trimmed
+    }
+}
+
+private fun groupScannedReceiptItems(items: List<ScannedReceiptIngredient>): List<GroupedScannedItem> {
+    if (items.isEmpty()) return emptyList()
+    val grouped = LinkedHashMap<String, GroupedScannedItem>()
+    items.forEach { raw ->
+        val cleaned = raw.copy(
+            name = raw.name.trim(),
+            brand = sanitizeScannedText(raw.brand),
+            purchaseLocation = sanitizeScannedText(raw.purchaseLocation)
+        )
+        val normName = cleaned.name.lowercase(Locale.getDefault())
+        val normBrand = cleaned.brand.lowercase(Locale.getDefault())
+        val normUnit = MeasurementUnit.fromSymbol(cleaned.packageUnit).symbol.lowercase(Locale.getDefault())
+        val normQty = PricingCalculator.formatQuantity(cleaned.packageQuantity)
+        val normPrice = String.format(Locale.US, "%.2f", cleaned.packagePrice.coerceAtLeast(0.0))
+        val key = "$normName|$normBrand|$normQty|$normUnit|$normPrice"
+        val existing = grouped[key]
+        if (existing == null) {
+            grouped[key] = GroupedScannedItem(item = cleaned, count = 1)
+        } else {
+            grouped[key] = existing.copy(
+                item = existing.item.copy(
+                    purchaseLocation = existing.item.purchaseLocation.ifBlank { cleaned.purchaseLocation },
+                    category = existing.item.category.ifBlank { cleaned.category }
+                ),
+                count = existing.count + 1
+            )
+        }
+    }
+    return grouped.values.toList()
+}
+
+private data class ReceiptReviewItem(
+    val id: String,
+    val name: String,
+    val count: Int,
+    val packageQuantity: Double,
+    val packageUnit: String,
+    val unitPrice: Double,
+    val brand: String,
+    val purchaseLocation: String,
+    val category: String,
+    val include: Boolean = true,
+    val needsManualPrice: Boolean = false
+)
+
+private fun mapAiCategoryToExpenseCategory(aiCategory: String): String {
+    val norm = aiCategory.trim().lowercase(Locale.getDefault())
+    return when {
+        norm.contains("embal") -> "Embalagens"
+        norm.contains("gás") || norm.contains("gas") || norm.contains("energ") -> "Gás / Energia"
+        norm.contains("entreg") || norm.contains("frete") -> "Entregas / Frete"
+        norm.contains("taxa") || norm.contains("anún") || norm.contains("anun") -> "Taxas / Anúncios"
+        norm.contains("equip") -> "Equipamentos"
+        norm.contains("outro") -> "Outros"
+        else -> "Insumos"
+    }
 }
 
 private data class CategoryAggregate(
@@ -186,6 +260,15 @@ fun FinanceScreen(
         stockSource: String,
         onSaved: () -> Unit
     ) -> Unit,
+    onSaveEntriesBatch: (
+        items: List<PrecificaViewModel.ReceiptBatchExpenseItem>,
+        granularity: String,
+        monthKey: String,
+        entryDate: String,
+        addToStock: Boolean,
+        stockSource: String,
+        onCompleted: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, onCompleted -> onCompleted() },
     onDeleteEntry: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -426,6 +509,14 @@ fun FinanceScreen(
                 ) {
                     onResetReceiptScan()
                     selectedMonthKey = pendingSave.monthKey
+                    showDialog = false
+                }
+            },
+            onSaveBatch = { items, gran, mKey, eDate, syncStock, src, onDone ->
+                onSaveEntriesBatch(items, gran, mKey, eDate, syncStock, src) {
+                    onResetReceiptScan()
+                    selectedMonthKey = mKey
+                    onDone()
                     showDialog = false
                 }
             }
@@ -1238,7 +1329,16 @@ private fun FinancialEntryDialog(
         onSaved: (CloudIngredient) -> Unit
     ) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (PendingFinancialSave, CloudIngredient?) -> Unit
+    onSave: (PendingFinancialSave, CloudIngredient?) -> Unit,
+    onSaveBatch: (
+        items: List<PrecificaViewModel.ReceiptBatchExpenseItem>,
+        granularity: String,
+        monthKey: String,
+        entryDate: String,
+        addToStock: Boolean,
+        stockSource: String,
+        onDone: () -> Unit
+    ) -> Unit
 ) {
     val context = LocalContext.current
     val isEditing = existing != null
@@ -1342,7 +1442,19 @@ private fun FinancialEntryDialog(
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var aiNoteText by remember { mutableStateOf("") }
     var capturePermissionMsg by remember { mutableStateOf<String?>(null) }
-    var aiScannedChoices by remember { mutableStateOf<List<ScannedReceiptIngredient>>(emptyList()) }
+    var aiScannedChoices by remember { mutableStateOf<List<GroupedScannedItem>>(emptyList()) }
+    var receiptReviewItems by remember { mutableStateOf<List<ReceiptReviewItem>>(emptyList()) }
+    var receiptSyncStock by remember { mutableStateOf(true) }
+    var receiptSource by remember { mutableStateOf(CloudStockMovement.SOURCE_AI_PHOTO) }
+    var isSavingReceiptBatch by remember { mutableStateOf(false) }
+    var prefilledNeedsPrice by remember { mutableStateOf(false) }
+    val isReceiptReviewMode = entryType == CloudFinancialEntry.TYPE_EXPENSE && !isEditing && receiptReviewItems.isNotEmpty()
+    val selectedReceiptItems = remember(receiptReviewItems) {
+        receiptReviewItems.filter { it.include && it.unitPrice > 0.0 }
+    }
+    val selectedReceiptTotal = remember(selectedReceiptItems) {
+        selectedReceiptItems.sumOf { it.unitPrice * it.count }
+    }
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showIngredientPicker by remember { mutableStateOf(false) }
@@ -1407,16 +1519,22 @@ private fun FinancialEntryDialog(
         }
     }
 
-    fun applyScannedItemToForm(item: ScannedReceiptIngredient) {
-        title = item.name
+    fun applyScannedItemToForm(item: ScannedReceiptIngredient, quantityCount: Int = 1) {
+        val safeCount = quantityCount.coerceAtLeast(1)
+        title = item.name.trim()
         qtyText = PricingCalculator.formatQuantity(item.packageQuantity)
         selectedUnit = MeasurementUnit.fromSymbol(item.packageUnit)
-        brand = item.brand
-        purchaseLocation = item.purchaseLocation
-        purchasedQtyText = "1"
+        brand = sanitizeScannedText(item.brand)
+        purchaseLocation = sanitizeScannedText(item.purchaseLocation)
+        purchasedQtyText = safeCount.toString()
         if (item.packagePrice > 0.0) {
             unitPriceText = formatEditableAmount(item.packagePrice)
-            amountText = formatEditableAmount(item.packagePrice)
+            amountText = formatEditableAmount(item.packagePrice * safeCount)
+            prefilledNeedsPrice = false
+        } else {
+            unitPriceText = ""
+            amountText = ""
+            prefilledNeedsPrice = true
         }
         val matched = ingredients.firstOrNull {
             it.name.trim().equals(item.name.trim(), ignoreCase = true)
@@ -1434,13 +1552,38 @@ private fun FinancialEntryDialog(
 
     LaunchedEffect(receiptScanState) {
         if (receiptScanState is ReceiptScanUiState.Ready) {
-            val items = receiptScanState.items
-            if (items.size == 1) {
-                applyScannedItemToForm(items.first())
+            val grouped = groupScannedReceiptItems(receiptScanState.items)
+            val hasPrices = grouped.any { it.item.packagePrice > 0.0 }
+            if (grouped.isNotEmpty() && hasPrices) {
+                receiptSource = if (captureMode == ExpenseCaptureMode.PHOTO) {
+                    CloudStockMovement.SOURCE_AI_PHOTO
+                } else {
+                    CloudStockMovement.SOURCE_MANUAL
+                }
+                receiptReviewItems = grouped.mapIndexed { idx, g ->
+                    ReceiptReviewItem(
+                        id = "${idx}_${g.item.name.hashCode()}",
+                        name = g.item.name,
+                        count = g.count,
+                        packageQuantity = g.item.packageQuantity,
+                        packageUnit = g.item.packageUnit,
+                        unitPrice = g.item.packagePrice.coerceAtLeast(0.0),
+                        brand = sanitizeScannedText(g.item.brand),
+                        purchaseLocation = sanitizeScannedText(g.item.purchaseLocation),
+                        category = mapAiCategoryToExpenseCategory(g.item.category),
+                        include = true,
+                        needsManualPrice = g.item.packagePrice <= 0.0
+                    )
+                }
                 aiScannedChoices = emptyList()
                 onResetReceiptScan()
-            } else if (items.size > 1) {
-                aiScannedChoices = items
+            } else if (grouped.size == 1) {
+                val single = grouped.first()
+                applyScannedItemToForm(single.item, quantityCount = single.count)
+                aiScannedChoices = emptyList()
+                onResetReceiptScan()
+            } else if (grouped.size > 1) {
+                aiScannedChoices = grouped
             }
         }
     }
@@ -1504,7 +1647,8 @@ private fun FinancialEntryDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isEditing) "Editar Lançamento"
+                    text = if (isReceiptReviewMode) "Conferir Nota Fiscal"
+                    else if (isEditing) "Editar Lançamento"
                     else if (entryType == CloudFinancialEntry.TYPE_INCOME) "Nova Receita"
                     else "Nova Despesa",
                     maxLines = 1,
@@ -1520,6 +1664,237 @@ private fun FinancialEntryDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (isReceiptReviewMode) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${selectedReceiptItems.size} de ${receiptReviewItems.size} produto(s)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = PricingCalculator.formatBrl(selectedReceiptTotal),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Text(
+                                text = "Preços lidos da nota. Ajuste apenas a categoria (ou desmarque algum item) e confirme.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        receiptReviewItems = emptyList()
+                                        captureMode = ExpenseCaptureMode.PHOTO
+                                    }
+                                ) {
+                                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Nova foto", maxLines = 1)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val first = receiptReviewItems.firstOrNull()
+                                        receiptReviewItems = emptyList()
+                                        if (first != null) {
+                                            applyScannedItemToForm(
+                                                ScannedReceiptIngredient(
+                                                    id = first.id,
+                                                    name = first.name,
+                                                    category = first.category,
+                                                    brand = first.brand,
+                                                    purchaseLocation = first.purchaseLocation,
+                                                    packageQuantity = first.packageQuantity,
+                                                    packageUnit = first.packageUnit,
+                                                    packagePrice = first.unitPrice
+                                                ),
+                                                quantityCount = first.count
+                                            )
+                                        }
+                                        captureMode = ExpenseCaptureMode.MANUAL
+                                    }
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Manual", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("finance_receipt_date_btn")
+                    ) {
+                        Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Data: ${formatDailyDateBr(selectedDate)}")
+                    }
+
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = if (receiptSyncStock) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { receiptSyncStock = !receiptSyncStock }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = receiptSyncStock,
+                                onCheckedChange = { receiptSyncStock = it },
+                                modifier = Modifier.testTag("finance_receipt_stock_checkbox")
+                            )
+                            Text(
+                                text = "Somar Insumos e Embalagens no Estoque",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(end = 8.dp)
+                            )
+                        }
+                    }
+
+                    receiptReviewItems.forEachIndexed { index, rItem ->
+                        key(rItem.id) {
+                        val rowTotal = rItem.unitPrice * rItem.count
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            tonalElevation = if (rItem.include) 2.dp else 0.dp,
+                            color = if (rItem.include) {
+                                MaterialTheme.colorScheme.surface
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = rItem.include,
+                                        onCheckedChange = { checked ->
+                                            receiptReviewItems = receiptReviewItems.toMutableList().apply {
+                                                this[index] = rItem.copy(include = checked)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("receipt_review_check_$index")
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        val countPrefix = if (rItem.count > 1) "${rItem.count}× " else ""
+                                        Text(
+                                            text = "$countPrefix${rItem.name}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val meta = buildList {
+                                            add("${PricingCalculator.formatQuantity(rItem.packageQuantity)} ${rItem.packageUnit}")
+                                            if (rItem.brand.isNotBlank()) add(rItem.brand)
+                                            if (rItem.count > 1 && rItem.unitPrice > 0.0) {
+                                                add("${PricingCalculator.formatBrl(rItem.unitPrice)}/un")
+                                            }
+                                        }.joinToString(" • ")
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (rItem.unitPrice > 0.0) PricingCalculator.formatBrl(rowTotal) else "Sem R$",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (rItem.unitPrice > 0.0) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        },
+                                        modifier = Modifier.padding(end = 6.dp)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 8.dp, end = 6.dp, bottom = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CompactDropdownField(
+                                        label = "Categoria",
+                                        selectedValue = rItem.category,
+                                        options = CloudFinancialEntry.EXPENSE_CATEGORIES,
+                                        onOptionSelected = { newCat ->
+                                            receiptReviewItems = receiptReviewItems.toMutableList().apply {
+                                                this[index] = rItem.copy(category = newCat)
+                                            }
+                                        },
+                                        testTag = "receipt_review_cat_$index",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (rItem.needsManualPrice) {
+                                        var priceDraft by remember(rItem.id) { mutableStateOf("") }
+                                        OutlinedTextField(
+                                            value = priceDraft,
+                                            onValueChange = { raw ->
+                                                priceDraft = raw
+                                                val parsed = raw.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                                                receiptReviewItems = receiptReviewItems.toMutableList().apply {
+                                                    this[index] = rItem.copy(unitPrice = parsed)
+                                                }
+                                            },
+                                            label = { Text("R$ un.", maxLines = 1) },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true,
+                                            modifier = Modifier.weight(0.7f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        }
+                    }
+                } else {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = entryType == CloudFinancialEntry.TYPE_EXPENSE,
@@ -1716,18 +2091,28 @@ private fun FinancialEntryDialog(
                                 if (aiScannedChoices.size > 1) {
                                     HorizontalDivider()
                                     Text(
-                                        text = "Toque em um item para preencher o lançamento:",
+                                        text = "Toque em um produto para preencher o lançamento:",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        aiScannedChoices.forEach { item ->
+                                        aiScannedChoices.forEach { grouped ->
+                                            val item = grouped.item
+                                            val countPrefix = if (grouped.count > 1) "${grouped.count}× " else ""
+                                            val displayPrice = if (item.packagePrice > 0.0) {
+                                                PricingCalculator.formatBrl(item.packagePrice * grouped.count)
+                                            } else {
+                                                "Informar R$"
+                                            }
                                             Surface(
                                                 shape = MaterialTheme.shapes.small,
                                                 tonalElevation = 1.dp,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable { applyScannedItemToForm(item) }
+                                                    .clickable {
+                                                        applyScannedItemToForm(item, quantityCount = grouped.count)
+                                                        onResetReceiptScan()
+                                                    }
                                             ) {
                                                 Row(
                                                     modifier = Modifier
@@ -1738,7 +2123,7 @@ private fun FinancialEntryDialog(
                                                 ) {
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Text(
-                                                            text = item.name,
+                                                            text = "$countPrefix${item.name}",
                                                             style = MaterialTheme.typography.bodySmall,
                                                             fontWeight = FontWeight.SemiBold,
                                                             maxLines = 1,
@@ -1752,7 +2137,7 @@ private fun FinancialEntryDialog(
                                                         )
                                                     }
                                                     Text(
-                                                        text = PricingCalculator.formatBrl(item.packagePrice),
+                                                        text = displayPrice,
                                                         style = MaterialTheme.typography.labelMedium,
                                                         fontWeight = FontWeight.Bold,
                                                         color = MaterialTheme.colorScheme.primary
@@ -2024,11 +2409,26 @@ private fun FinancialEntryDialog(
                     }
 
                     // Single compact row: Preço un. | Total R$ (short labels never wrap)
+                    if (prefilledNeedsPrice && unitPriceText.isBlank() && amountText.isBlank()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Dados preenchidos automaticamente (${purchasedQtyText}× ${title.trim()}). Informe apenas o preço unitário ou total.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = unitPriceText,
                             onValueChange = { newVal ->
                                 unitPriceText = newVal
+                                if (newVal.isNotBlank()) prefilledNeedsPrice = false
                                 val u = newVal.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
                                 val q = parsedPurchasedQty ?: 1.0
                                 if (u != null) {
@@ -2047,6 +2447,7 @@ private fun FinancialEntryDialog(
                             value = amountText,
                             onValueChange = { newVal ->
                                 amountText = newVal
+                                if (newVal.isNotBlank()) prefilledNeedsPrice = false
                                 val total = newVal.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
                                 val q = parsedPurchasedQty ?: 1.0
                                 if (total != null) {
@@ -2202,63 +2603,107 @@ private fun FinancialEntryDialog(
                         .fillMaxWidth()
                         .testTag("finance_notes_input")
                 )
+                }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    val finalMonthKey = if (granularity == CloudFinancialEntry.GRANULARITY_MONTHLY) {
-                        selectedMonthKey
-                    } else {
-                        selectedDate.take(7)
-                    }
-                    val finalEntryDate = if (granularity == CloudFinancialEntry.GRANULARITY_MONTHLY) {
-                        "$finalMonthKey-01"
-                    } else {
-                        selectedDate
-                    }
-                    val finalTitle = title.trim().ifBlank {
-                        if (entryType == CloudFinancialEntry.TYPE_INCOME) {
-                            "$category (${formatMonthLabel(finalMonthKey)})"
-                        } else {
-                            category
+            if (isReceiptReviewMode) {
+                Button(
+                    onClick = {
+                        isSavingReceiptBatch = true
+                        val finalMonthKey = selectedDate.take(7)
+                        val batch = selectedReceiptItems.map { item ->
+                            PrecificaViewModel.ReceiptBatchExpenseItem(
+                                title = item.name,
+                                category = item.category,
+                                purchasedQuantity = item.count.toDouble(),
+                                packageQuantity = item.packageQuantity,
+                                packageUnit = item.packageUnit,
+                                unitPrice = item.unitPrice,
+                                brand = item.brand,
+                                purchaseLocation = item.purchaseLocation
+                            )
                         }
+                        onSaveBatch(
+                            batch,
+                            CloudFinancialEntry.GRANULARITY_DAILY,
+                            finalMonthKey,
+                            selectedDate,
+                            receiptSyncStock,
+                            receiptSource
+                        ) {
+                            isSavingReceiptBatch = false
+                        }
+                    },
+                    enabled = selectedReceiptItems.isNotEmpty() && !isSavingReceiptBatch,
+                    modifier = Modifier.testTag("finance_receipt_confirm_btn")
+                ) {
+                    if (isSavingReceiptBatch) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(6.dp))
                     }
-                    val pending = PendingFinancialSave(
-                        id = existing?.id.orEmpty(),
-                        type = entryType,
-                        granularity = granularity,
-                        monthKey = finalMonthKey,
-                        entryDate = finalEntryDate,
-                        title = finalTitle,
-                        category = category,
-                        amount = parsedAmount,
-                        ingredientId = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) linkedIngredient?.id else null,
-                        purchasedQuantity = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) parsedPurchasedQty else null,
-                        packageQuantity = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) parsedQty else null,
-                        packageUnit = if (entryType == CloudFinancialEntry.TYPE_EXPENSE && parsedQty != null) selectedUnit.symbol else null,
-                        brand = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) brand.trim() else "",
-                        purchaseLocation = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) purchaseLocation.trim() else "",
-                        notes = notes.trim(),
-                        addToStock = entryType == CloudFinancialEntry.TYPE_EXPENSE && addToStock && (isStockCategory || linkedIngredient != null),
-                        stockSource = stockSource
-                    )
+                    Text("Confirmar (${selectedReceiptItems.size})")
+                }
+            } else {
+                Button(
+                    onClick = {
+                        val finalMonthKey = if (granularity == CloudFinancialEntry.GRANULARITY_MONTHLY) {
+                            selectedMonthKey
+                        } else {
+                            selectedDate.take(7)
+                        }
+                        val finalEntryDate = if (granularity == CloudFinancialEntry.GRANULARITY_MONTHLY) {
+                            "$finalMonthKey-01"
+                        } else {
+                            selectedDate
+                        }
+                        val finalTitle = title.trim().ifBlank {
+                            if (entryType == CloudFinancialEntry.TYPE_INCOME) {
+                                "$category (${formatMonthLabel(finalMonthKey)})"
+                            } else {
+                                category
+                            }
+                        }
+                        val pending = PendingFinancialSave(
+                            id = existing?.id.orEmpty(),
+                            type = entryType,
+                            granularity = granularity,
+                            monthKey = finalMonthKey,
+                            entryDate = finalEntryDate,
+                            title = finalTitle,
+                            category = category,
+                            amount = parsedAmount,
+                            ingredientId = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) linkedIngredient?.id else null,
+                            purchasedQuantity = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) parsedPurchasedQty else null,
+                            packageQuantity = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) parsedQty else null,
+                            packageUnit = if (entryType == CloudFinancialEntry.TYPE_EXPENSE && parsedQty != null) selectedUnit.symbol else null,
+                            brand = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) brand.trim() else "",
+                            purchaseLocation = if (entryType == CloudFinancialEntry.TYPE_EXPENSE) purchaseLocation.trim() else "",
+                            notes = notes.trim(),
+                            addToStock = entryType == CloudFinancialEntry.TYPE_EXPENSE && addToStock && (isStockCategory || linkedIngredient != null),
+                            stockSource = stockSource
+                        )
 
-                    if (
-                        entryType == CloudFinancialEntry.TYPE_EXPENSE &&
-                        linkedIngredient != null &&
-                        effectiveUnitPrice > 0.0 &&
-                        abs(effectiveUnitPrice - linkedIngredient.packagePrice) >= 0.01
-                    ) {
-                        priceChangePrompt = pending to linkedIngredient
-                    } else {
-                        onSave(pending, null)
-                    }
-                },
-                enabled = parsedAmount > 0.0,
-                modifier = Modifier.testTag("finance_entry_save_btn")
-            ) {
-                Text(if (isEditing) "Salvar Alterações" else "Salvar")
+                        if (
+                            entryType == CloudFinancialEntry.TYPE_EXPENSE &&
+                            linkedIngredient != null &&
+                            effectiveUnitPrice > 0.0 &&
+                            abs(effectiveUnitPrice - linkedIngredient.packagePrice) >= 0.01
+                        ) {
+                            priceChangePrompt = pending to linkedIngredient
+                        } else {
+                            onSave(pending, null)
+                        }
+                    },
+                    enabled = parsedAmount > 0.0,
+                    modifier = Modifier.testTag("finance_entry_save_btn")
+                ) {
+                    Text(if (isEditing) "Salvar Alterações" else "Salvar")
+                }
             }
         },
         dismissButton = {

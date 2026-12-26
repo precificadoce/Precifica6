@@ -910,6 +910,142 @@ class PrecificaViewModel(
         }
     }
 
+    data class ReceiptBatchExpenseItem(
+        val title: String,
+        val category: String,
+        val purchasedQuantity: Double,
+        val packageQuantity: Double,
+        val packageUnit: String,
+        val unitPrice: Double,
+        val brand: String,
+        val purchaseLocation: String
+    )
+
+    fun saveReceiptExpensesBatch(
+        items: List<ReceiptBatchExpenseItem>,
+        granularity: String,
+        monthKey: String,
+        entryDate: String,
+        addToStock: Boolean,
+        stockSource: String = CloudStockMovement.SOURCE_AI_PHOTO,
+        onCompleted: () -> Unit = {}
+    ) {
+        val validItems = items.filter { it.title.isNotBlank() && it.purchasedQuantity > 0.0 && it.unitPrice > 0.0 }
+        if (validItems.isEmpty()) {
+            onCompleted()
+            return
+        }
+        val ownerId = targetBakeryOwnerId()
+        viewModelScope.launch {
+            val knownIngredients = uiState.value.ingredients.toMutableList()
+            val stockEntries = mutableListOf<FirestorePrecificaRepository.StockBatchEntry>()
+            var savedCount = 0
+            var createdCatalogCount = 0
+            var failedCount = 0
+
+            validItems.forEach { item ->
+                val totalAmount = item.purchasedQuantity * item.unitPrice
+                val isStockEligible = item.category == "Insumos" || item.category == "Embalagens"
+                val shouldSync = addToStock && isStockEligible
+
+                var resolvedIng = knownIngredients.firstOrNull {
+                    it.name.trim().equals(item.title.trim(), ignoreCase = true)
+                }
+
+                if (shouldSync && resolvedIng == null) {
+                    val defaultCat = uiState.value.settings.ingredientCategories.firstOrNull {
+                        it.equals(item.category, ignoreCase = true)
+                    } ?: uiState.value.settings.ingredientCategories.firstOrNull() ?: "Outros"
+                    val newIng = CloudIngredient(
+                        id = "",
+                        userId = ownerId,
+                        name = item.title.trim(),
+                        category = defaultCat,
+                        brand = item.brand.trim(),
+                        purchaseLocation = item.purchaseLocation.trim(),
+                        packageQuantity = item.packageQuantity.coerceAtLeast(0.01),
+                        packageUnit = item.packageUnit.ifBlank { "un" },
+                        packagePrice = item.unitPrice.coerceAtLeast(0.0),
+                        stockQuantity = 0.0
+                    )
+                    cloudRepository.saveIngredient(ownerId, newIng).onSuccess { newId ->
+                        val created = newIng.copy(id = newId)
+                        knownIngredients.add(created)
+                        resolvedIng = created
+                        createdCatalogCount++
+                    }
+                }
+
+                val entryRes = cloudRepository.saveFinancialEntry(
+                    userId = ownerId,
+                    entry = CloudFinancialEntry(
+                        id = "",
+                        userId = ownerId,
+                        type = CloudFinancialEntry.TYPE_EXPENSE,
+                        granularity = granularity,
+                        monthKey = monthKey,
+                        entryDate = entryDate,
+                        title = item.title.trim(),
+                        category = item.category,
+                        amount = totalAmount,
+                        ingredientId = resolvedIng?.id,
+                        purchasedQuantity = item.purchasedQuantity,
+                        packageQuantity = item.packageQuantity.coerceAtLeast(0.01),
+                        packageUnit = item.packageUnit.ifBlank { "un" },
+                        brand = item.brand.trim(),
+                        purchaseLocation = item.purchaseLocation.trim(),
+                        notes = "Lançado via nota fiscal (IA)"
+                    )
+                )
+
+                if (entryRes.isSuccess) {
+                    savedCount++
+                    if (shouldSync) {
+                        stockEntries.add(
+                            FirestorePrecificaRepository.StockBatchEntry(
+                                existingIngredient = resolvedIng,
+                                productName = item.title.trim(),
+                                category = resolvedIng?.category ?: item.category,
+                                brand = item.brand.trim().ifBlank { resolvedIng?.brand.orEmpty() },
+                                movementType = CloudStockMovement.TYPE_IN,
+                                unitsCount = item.purchasedQuantity.coerceAtLeast(0.01),
+                                unitQuantity = item.packageQuantity.coerceAtLeast(0.01),
+                                unitSymbol = item.packageUnit.ifBlank { resolvedIng?.packageUnit ?: "un" },
+                                source = stockSource,
+                                notes = buildString {
+                                    append("Nota fiscal via Caixa")
+                                    if (item.purchaseLocation.isNotBlank()) append(" • ${item.purchaseLocation.trim()}")
+                                }
+                            )
+                        )
+                    }
+                } else {
+                    failedCount++
+                }
+            }
+
+            var stockSyncedCount = 0
+            if (stockEntries.isNotEmpty()) {
+                val stockRes = cloudRepository.applyStockMovementsBatch(ownerId, stockEntries)
+                if (stockRes.isSuccess) {
+                    stockSyncedCount = stockEntries.size
+                }
+            }
+
+            _feedbackMessage.value = when {
+                savedCount == 0 -> "Não foi possível salvar os itens da nota."
+                stockSyncedCount > 0 && createdCatalogCount > 0 ->
+                    "$savedCount item(ns) no Caixa, $stockSyncedCount no Estoque ($createdCatalogCount novo(s) no catálogo)!"
+                stockSyncedCount > 0 ->
+                    "$savedCount item(ns) no Caixa e $stockSyncedCount somado(s) no Estoque!"
+                failedCount > 0 ->
+                    "$savedCount item(ns) salvo(s), $failedCount com falha."
+                else -> "$savedCount item(ns) da nota salvo(s) no Caixa!"
+            }
+            onCompleted()
+        }
+    }
+
     fun deleteFinancialEntry(entryId: String) {
         val ownerId = targetBakeryOwnerId()
         viewModelScope.launch {
